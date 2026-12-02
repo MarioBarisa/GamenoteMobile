@@ -167,7 +167,8 @@ test("manual game without game_api_id can be deleted by db_id", async () => {
     assert.deepEqual(calls[0].filters, [["user_id", "user-1"], ["id", "row-manual"]]);
 });
 
-test("delete throws when not exactly one row is deleted", async () => {
+test("delete throws when not exactly one row is deleted", async context => {
+    context.mock.method(console, "error", () => {});
     reset(() => ({data: [], error: null}));
     await assert.rejects(library.deleteGame("row-missing"), /Game not deleted/);
     reset(() => ({data: [{id: "row-1"}, {id: "row-2"}], error: null}));
