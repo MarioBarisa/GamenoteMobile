@@ -86,14 +86,14 @@ export default function ModalEdit() {
                 return;
             }
         } else {
-            if (!original.game_id) {
+            if (!original.db_id) {
                 Alert.alert(tr("gameDetails.notFound"));
                 return;
             }
-            const gameId = original.db_id ?? original.game_id;
+            const gameId = original.db_id;
             const {title: _title, ...changes} = form;
             try {
-                await updateGame(original.game_id, changes);
+                await updateGame(original.db_id, changes);
                 for (const id of toRemove) await removeGameFromGroup(gameId, id);
                 for (const id of toAdd) await addGameToGroup(gameId, id);
             } catch (error) {

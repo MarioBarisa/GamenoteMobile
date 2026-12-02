@@ -82,15 +82,15 @@ function useLibrary() {
         if (!userId) return;
 
         const row = partialGameToSupabaseRow(updates);
-        await writeGames(userId, games => games.map(game => game.game_id === gameId ? {...game, ...updates} : game), async signal => {
+        await writeGames(userId, games => games.map(game => game.db_id === gameId ? {...game, ...updates} : game), async signal => {
             const {data, error: updateError} = await supabase.from('games').update(row)
-                .eq('user_id', userId).eq('game_api_id', gameId)
+                .eq('user_id', userId).eq('id', gameId)
                 .select(USER_GAME_COLUMNS).abortSignal(signal);
             if (updateError) {
                 console.error('Failed to update game:', updateError);
                 throw updateError;
             }
-            if (!data?.length) throw new GameNotFoundError("Game not found");
+            if (data?.length !== 1) throw new GameNotFoundError("Game not found");
             const updated = new Map(data.map(row => [row.id, supabaseRowToGame(row)]));
             return games => games.map(game => game.db_id ? updated.get(game.db_id) ?? game : game);
         });
@@ -104,22 +104,15 @@ function useLibrary() {
             return;
         }
 
-        await writeGames(userId, games => games.filter(game => game.db_id !== gameId && game.game_id !== gameId), async signal => {
-            const byId = await supabase.from('games').delete()
+        await writeGames(userId, games => games.filter(game => game.db_id !== gameId), async signal => {
+            const {data, error} = await supabase.from('games').delete()
                 .eq('user_id', userId).eq('id', gameId).select('id').abortSignal(signal);
-            if (byId.data?.length) {
-                return games => games.filter(game => game.db_id !== gameId);
+            if (error || data?.length !== 1) {
+                const failure = error ?? new Error('Game not deleted');
+                console.error('Failed to delete game:', failure);
+                throw failure;
             }
-
-            const byApiId = await supabase.from('games').delete()
-                .eq('user_id', userId).eq('game_api_id', gameId).select('id').abortSignal(signal);
-            const error = byApiId.error ?? (!byApiId.data?.length ? new Error('Game not deleted') : null);
-            if (error) {
-                console.error('Failed to delete game:', error);
-                throw error;
-            }
-            const deleted = new Set(byApiId.data?.map(row => row.id));
-            return games => games.filter(game => !deleted.has(game.db_id));
+            return games => games.filter(game => game.db_id !== gameId);
         });
         requestMirrorRefresh();
     }, [isLocal, userId, requestMirrorRefresh]);
