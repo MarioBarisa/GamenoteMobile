@@ -24,7 +24,7 @@ To fix any package version mismatch use npx expo install --fix in root of the pr
 
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Expo-54-000020?style=flat&logo=expo" alt="Expo SDK 54"/>
+  <img src="https://img.shields.io/badge/Expo-58-000020?style=flat&logo=expo" alt="Expo SDK 58"/>
   <img src="https://img.shields.io/badge/platform-iOS-000000?style=flat&logo=apple" alt="Platform iOS"/>
 </p>
 
