@@ -11,7 +11,7 @@
       "icon": "./assets/gamenote/icons/GamenoteIcon.icon",
       "supportsTablet": true,
       "bundleIdentifier": "eu.gamenote.ios",
-      "associatedDomains": ["webcredentials:gamenote.eu"],
+      "associatedDomains": ["applinks:gamenote.eu", "webcredentials:gamenote.eu"],
       "infoPlist": {
         "UISupportedInterfaceOrientations": [
           "UIInterfaceOrientationPortrait",
