@@ -55,7 +55,8 @@ export async function recoveryCodes(expected: Session, request: RecoveryRequest)
 }
 
 export async function inspectSession(session: Session) {
-    const {data: {user}, error} = await supabase.auth.getUser(session.access_token);
+    // Bez argumenta: auth-js osvježava istekli token.
+    const {data: {user}, error} = await supabase.auth.getUser();
     if (error || !user || user.id !== session.user.id) throw error ?? new Error("session");
     return user;
 }
