@@ -167,6 +167,39 @@ test("Cold AAL1 session stays private while checking and until TOTP verification
     assert.ok(authSession.sameSession(render().session, session));
 });
 
+test("Retrying a failed check of a pending TOTP session still requires TOTP", async context => {
+    const fixture = authFixture({factors: [totp("web")]});
+    const auth = fixture.client.supabase.auth;
+    const getUser = auth.getUser;
+    const render = mountAuth(context, fixture);
+    fixture.emit("INITIAL_SESSION");
+    await waitForPhase(render, "mfa");
+
+    auth.getUser = async () => { throw new Error("offline"); };
+    fixture.emit("TOKEN_REFRESHED");
+    await waitForPhase(render, "error");
+    assert.equal(render().session, null);
+
+    auth.getUser = getUser;
+    await render().refreshSecurity();
+    await waitForPhase(render, "mfa");
+    assert.equal(render().loggedIn, false);
+});
+
+test("Cancelling a failed startup check clears the local session while offline", async context => {
+    const fixture = authFixture();
+    fixture.client.supabase.auth.getUser = async () => { throw new Error("offline"); };
+    fixture.client.requireSession = async () => { throw new Error("offline"); };
+    const render = mountAuth(context, fixture);
+    fixture.emit("INITIAL_SESSION");
+    await waitForPhase(render, "error");
+
+    await render().cancelSignIn();
+    assert.deepEqual(fixture.calls.at(-1), ["signOut", {scope: "local"}]);
+    assert.equal(render().phase, "guest");
+    assert.equal(render().session, null);
+});
+
 test("The router blocks private deep links and tab mounts until the pending session is verified", () => {
     const element = (type, props) => ({type, props});
     const Protected = Symbol("Protected");
@@ -482,8 +515,9 @@ test("TOTP setup removes only abandoned Gamenote TOTP drafts before retrying", a
     assert.equal(fixture.calls.length, 2);
 });
 
-test("The cloud auth error screen opens the local library without signing out", async () => {
+test("The cloud auth error screen offers retry and cancel, and can open the local library", async () => {
     const element = (type, props) => ({type, props});
+    let localModeEnabled = false;
     let switches = 0;
     let signOuts = 0;
     const {default: SignIn} = load("app/(modals)/mfaSignInModal.tsx", {
@@ -492,17 +526,24 @@ test("The cloud auth error screen opens the local library without signing out", 
         "react-native": {Keyboard: {dismiss() {}}, StyleSheet: {create: value => value}},
         "react-i18next": {useTranslation: () => ({t: key => key})},
         "@/context/auth": {useAuth: () => ({phase: "error", totpFactors: [], cancelSignIn: () => signOuts++})},
-        "@/context/localMode": {useLocalMode: () => ({localModeEnabled: true, switchSource: async () => { switches++; }})},
+        "@/context/localMode": {useLocalMode: () => ({localModeEnabled, switchSource: async () => { switches++; }})},
         "@/context/theme": {useTheme: () => ({themeColors: {}})},
         "@/components/AccountModal": {ModalButton: "button"},
         "@/components/TotpCodeInput": {},
         "@/hooks/useTotpKeyboardScroll": {useTotpKeyboardScroll: () => ({})},
         "@/services/mfa": {},
     });
-    const action = SignIn().props.children.find(child => child?.props?.label === "screens.localMode.openLibrary");
-    await action.props.onPress();
+    const [, errorActions, ...actions] = SignIn().props.children;
+    const cancel = actions.find(child => child?.props?.label === "common.cancel");
+    assert.ok(errorActions.props.children.some(child => child.props.label === "mfa.retry"));
+    await cancel.props.onPress();
+    assert.equal(signOuts, 1);
+
+    localModeEnabled = true;
+    const local = SignIn().props.children.find(child => child?.props?.label === "screens.localMode.openLibrary");
+    await local.props.onPress();
     assert.equal(switches, 1);
-    assert.equal(signOuts, 0);
+    assert.equal(signOuts, 1);
 });
 
 test("A password starts masked and its visibility can be toggled", () => {

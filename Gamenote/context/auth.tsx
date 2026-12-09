@@ -140,8 +140,7 @@ function useAuthState() {
   };
 
   const cancelSignIn = async () => {
-    if (!snapshot.session) return;
-    await requireSession(snapshot.session);
+    if (!isCloudSourceAvailable() || !snapshot.session || snapshot.session !== current.current.session) return;
     const {error} = await supabase.auth.signOut({scope: "local"});
     if (error) throw error;
   };
