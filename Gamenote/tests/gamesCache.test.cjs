@@ -33,6 +33,8 @@ function fixture(context) {
             assert.equal(table, "games");
             return {select(columns, options) {
                 assert.equal(columns, rows.USER_GAME_COLUMNS);
+                assert.ok(columns.split(",").includes("catalog_id"));
+                assert.ok(columns.split(",").includes("created_at"));
                 assert.deepEqual(options, {count: "exact"});
                 return {eq(column, id) {
                     assert.equal(column, "user_id");
@@ -69,14 +71,16 @@ function fixture(context) {
 }
 
 test("Games requests share one promise and expire after five minutes", async context => {
-    const {queries, loadGames, tick, row, reply} = fixture(context);
+    const {store, user, queries, loadGames, tick, row, reply} = fixture(context);
     context.mock.timers.enable({apis: ["Date"], now: 0});
     const first = loadGames();
     assert.equal(loadGames({force: true}), first);
+    assert.equal(store.isLoadingGames(user), true);
     await tick();
     assert.equal(queries.length, 1);
     reply(queries[0], [row("1")]);
     assert.equal(await first, true);
+    assert.equal(store.isLoadingGames(user), false);
 
     context.mock.timers.setTime(299_999);
     assert.equal(await loadGames(), false);
@@ -119,6 +123,9 @@ test("Realtime gates freshness and reconnects silently; unknown deletes leave an
     assert.equal(events.get("INSERT").options.filter, "user_id=eq.user-id");
     assert.equal(events.get("UPDATE").options.filter, "user_id=eq.user-id");
     assert.ok(store.getFreshGames(user));
+    assert.equal(store.getMirrorGames(user), store.getGamesSnapshot(user).games);
+    context.mock.timers.setTime(5000);
+    assert.equal(store.getMirrorGames(user), null);
     context.mock.timers.setTime(60_000);
     assert.equal(store.needsForegroundRefresh(user), false);
     setStatus("CHANNEL_ERROR");
@@ -245,6 +252,7 @@ test("Optimistic writes roll back individually and a confirmed write ignores its
     let rejectWrite;
     const failed = store.writeGames(user, update("Pending"), () => new Promise((_, reject) => { rejectWrite = reject; }));
     assert.equal(store.getGamesSnapshot(user).games[0].title, "Pending");
+    assert.equal(store.getMirrorGames(user), null);
     await tick();
     rejectWrite(new Error("write failed"));
     await assert.rejects(failed, /write failed/);
@@ -272,5 +280,50 @@ test("Cleanup clears the user cache and discards an outstanding request", async 
     assert.equal(removed(), true);
     reply(queries[0], [row("1")]);
     assert.equal(await pending, false);
+    assert.equal(store.getGamesSnapshot(user), undefined);
+});
+
+test("Cold start fetches without waiting for Realtime and displays the first page during revalidation", async context => {
+    const {store, user, queries, loadGames, tick, subscribe, setStatus, row, reply} = fixture(context);
+    subscribe();
+    await tick();
+    assert.equal(queries.length, 1);
+    const pending = loadGames();
+    setStatus("SUBSCRIBED");
+    reply(queries[0], [row("first")]);
+    await tick();
+    assert.equal(queries.length, 2);
+    assert.equal(store.getGamesSnapshot(user).games[0].db_id, "first");
+    assert.equal(store.getGamesSnapshot(user).isLoading, false);
+    assert.equal(store.getFreshGames(user), null);
+    reply(queries[1], [row("first"), row("second")]);
+    await pending;
+    assert.equal(store.getFreshGames(user).length, 2);
+});
+
+test("Switching profiles keeps only confirmed games for the returning account and refreshes silently", async context => {
+    const {store, user, queries, loadGames, tick, subscribe, setStatus, row, reply} = fixture(context);
+    const leave = subscribe();
+    setStatus("SUBSCRIBED");
+    const initial = loadGames();
+    await tick();
+    reply(queries[0], [row("1", "Saved")]);
+    await initial;
+    const games = store.getGamesSnapshot(user).games;
+    const write = store.writeGames(user, () => [], async () => () => []);
+    leave(true);
+    await assert.rejects(write);
+    assert.equal(store.getGamesSnapshot("other"), undefined);
+    assert.equal(store.getGamesSnapshot(user).games, games);
+    assert.equal(store.getFreshGames(user), null);
+    const leaveAgain = subscribe();
+    const refreshing = loadGames();
+    await tick();
+    assert.equal(store.getGamesSnapshot(user).isLoading, false);
+    reply(queries[1], [row("1", "Saved")]);
+    await refreshing;
+    assert.equal(store.getGamesSnapshot(user).games, games);
+    leaveAgain(true);
+    store.clearPausedLibrary();
     assert.equal(store.getGamesSnapshot(user), undefined);
 });

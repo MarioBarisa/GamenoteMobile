@@ -5,12 +5,11 @@ import {useLocalSearchParams, Stack, Link, useRouter} from "expo-router";
 import {useTheme} from "@/context/theme";
 import {colors} from "@/constants/theme"
 import {useGroups} from "@/context/GroupsContext";
-import {Image} from "expo-image";
+import GroupPoster from "@/components/GroupPoster";
 import {Text, View, StyleSheet, Pressable,} from "react-native";
 import {useUserGames} from "@/hooks/useUserGames";
 import {useMemo} from "react";
 import {SymbolView} from "expo-symbols";
-import {Ionicons} from "@expo/vector-icons";
 import {useTranslation} from "react-i18next";
 
 // Boja metacritic bedža kao u searchu
@@ -26,7 +25,7 @@ export default function GroupDetail(){
     const { t: tr } = useTranslation();
     const { id } = useLocalSearchParams<{ id: string }>();
     const { theme } = useTheme();
-    const {isLocal, imageUrl, platformStyle} = useGamePresentation();
+    const {platformStyle} = useGamePresentation();
     const t = colors[theme];
     const {groups, getGamesInGroup } = useGroups();
     const router = useRouter();
@@ -161,24 +160,13 @@ export default function GroupDetail(){
                 }
                 renderItem={({item: game}) => {
                     const platform = platformStyle(game.platform);
-                    const cover = imageUrl(game.image_url);
                     return (
                         <Pressable onPress={() => router.push({ //KADA KORISNIK KLIKNE NA NEKU IGRU OTVORI DETALJE IGRE
                             pathname: "/(tabs)/groups/details",
                             params: { game: JSON.stringify(game) },
                         })}>
                             <View style={[styles.gameCard, {backgroundColor: t.card}]}>
-                                {cover ? (
-                                    <Image source={{uri: cover}} style={styles.gameImage} contentFit="cover" cachePolicy={isLocal ? "memory" : "memory-disk"} transition={{duration: 200, effect: "cross-dissolve"}}/>
-                                ) : (
-                                    <View style={[styles.gameImage, {
-                                        backgroundColor: t.background,
-                                        justifyContent: "center",
-                                        alignItems: "center"
-                                    }]}>
-                                        <Ionicons name="image-outline" size={24} color={t.secondaryText}/>
-                                    </View>
-                                )}
+                                <GroupPoster game={game} style={styles.gameImage} iconSize={24}/>
                                 <View style={styles.gameInfo}>
                                     <Text style={{color: t.text, fontWeight: "600", fontSize: 15}}>{game?.title}</Text>
                                     {game?.genre && (
@@ -189,11 +177,11 @@ export default function GroupDetail(){
                                     {typeof game?.rating === 'number' && (
                                         <View style={styles.starsRow}>
                                             {[1, 2, 3, 4, 5].map(star => (
-                                                <Ionicons
+                                                <SymbolView
                                                     key={star}
-                                                    name={star <= game.rating! ? 'star' : 'star-outline'}
+                                                    name={star <= game.rating! ? 'star.fill' : 'star'}
                                                     size={14}
-                                                    color={star <= game.rating! ? '#FF9F0A' : t.secondaryText}
+                                                    tintColor={star <= game.rating! ? '#FF9F0A' : t.secondaryText}
                                                     style={{marginLeft: 2}} />
                                             ))}
                                         </View>

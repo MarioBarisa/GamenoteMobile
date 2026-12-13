@@ -37,6 +37,8 @@ export function supabaseRowToGame(row: any): Game {
     title: row.title ?? '',
     game_id: row.game_api_id ?? '',
     db_id: row.id,
+    created_at: row.created_at ?? undefined,
+    catalog_id: row.catalog_id ?? undefined,
     platform: row.platform ?? undefined,
     genre: row.genre ?? undefined,
     status: status ?? undefined,
@@ -136,7 +138,7 @@ export function gameToSupabaseRow(game: Partial<Game> & { user_id: string }) {
 
 
 const WEB_GAME_COLUMNS = 'id,title,platform,status,currently_playing,rating,notes,genre,genres_list,publisher,play_time,start_date,end_date,created_at,image_url,background_image,progress_mode,progress_value,progress_total,progress_source,achievement_percent';
-export const USER_GAME_COLUMNS = `${WEB_GAME_COLUMNS},game_api_id,metacritic_score,esrb_rating,release_date,website_url,description,screenshot_urls,series_games` as const;
+export const USER_GAME_COLUMNS = `${WEB_GAME_COLUMNS},game_api_id,catalog_id,metacritic_score,esrb_rating,release_date,website_url,description,screenshot_urls,series_games` as const;
 
 export async function fetchUserRows(database: typeof import("@/services/supabase").supabase, userId: string, signal: AbortSignal): Promise<Game[]> {
   const games: Game[] = [];

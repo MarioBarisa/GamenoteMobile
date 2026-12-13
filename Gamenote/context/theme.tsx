@@ -28,16 +28,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     const [accentChoice, setAccentChoiceState] = useState<string | null>(null);
 
     useEffect(() => {
-        AsyncStorage.getItem(THEME_KEY).then((value) => {
-            if (value === "light" || value === "dark" || value === "system") {
-                setPreferenceState(value);
-            }
-        });
-        // Učitaj spremljeni accent
-        AsyncStorage.getItem(ACCENT_KEY).then((value) => {
-            if (value && isValidHexColor(value)) {
-                setAccentChoiceState(value.toUpperCase());
-            }
+        AsyncStorage.multiGet([THEME_KEY, ACCENT_KEY]).then(([[, value], [, accent]]) => {
+            if (value === "light" || value === "dark" || value === "system") setPreferenceState(value);
+            if (accent && isValidHexColor(accent)) setAccentChoiceState(accent.toUpperCase());
+        }).catch(() => {
+            // Zadrži zadanu temu.
         });
     }, []);
 

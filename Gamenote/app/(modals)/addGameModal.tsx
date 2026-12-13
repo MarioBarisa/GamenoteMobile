@@ -1,10 +1,10 @@
-import LocalImageLinkInput from "@/components/LocalImageLinkInput";
+import LocalGamePhotos from "@/components/LocalGamePhotos";
+import type {LocalPhotoChanges} from "@/services/localDatabase";
 import {ModalInput} from "@/components/AccountModal";
 import {screenContent} from "@/constants/layout";
 import {useLocalMode} from "@/context/localMode";
-import {localImageUrl} from "@/services/localData";
 import {
-    Alert, Platform,
+    ActivityIndicator, Alert, Platform,
     Pressable,
     ScrollView,
     StyleSheet,
@@ -16,15 +16,14 @@ import {
 import {useLocalSearchParams, useRouter} from "expo-router";
 import {useTheme} from "@/context/theme";
 import {Game} from "@/common/Game";
-import {useRef, useState} from "react";
-import {ClipboardPasteButton, isPasteButtonAvailable} from "expo-clipboard";
+import {useState} from "react";
 import {SymbolView} from "expo-symbols";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import {useUserGames} from "@/hooks/useUserGames";
 import {useGroups} from "@/context/GroupsContext";
 import {STATUS_CONFIG, GAME_STATUSES} from "@/common/StatusCommons";
 import * as Haptics from 'expo-haptics';
-import {PROGRESS_MODES, PLATFORM_PROGRESS_MODE} from "@/common/ProgressSources";
+import {validTrackerProgress, PROGRESS_MODES, PLATFORM_PROGRESS_MODE} from "@/common/ProgressSources";
 import {useTranslation} from "react-i18next";
 import SelectMenu from "@/components/SelectMenu";
 
@@ -35,6 +34,7 @@ export default function AddGameModal() {
     const {theme, themeColors: t} = useTheme();
     const {addGame} = useUserGames();
     const {activeSource, document} = useLocalMode();
+    const progressModes = activeSource === "local" ? [...PROGRESS_MODES, ...document?.trackers ?? []] : PROGRESS_MODES;
     const isLocal = activeSource === "local";
     const manual = isLocal && !gameParam;
     const [saving, setSaving] = useState(false);
@@ -60,9 +60,8 @@ export default function AddGameModal() {
         platform: undefined,
         progress_mode: undefined,
     });
-    const [posterLink, setPosterLink] = useState("");
-    const [screenshotLinks, setScreenshotLinks] = useState<{id: number; value: string; autoFocus?: boolean}[]>([{id: 0, value: ""}]);
-    const nextScreenshotId = useRef(1);
+    const [picking, setPicking] = useState(false);
+    const [photos, setPhotos] = useState<LocalPhotoChanges>({added: [], removed: []});
     const [includeDescription, setIncludeDescription] = useState(false);
     const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
 
@@ -75,19 +74,6 @@ export default function AddGameModal() {
 
     const patch = (key: keyof Game, value: any) => setForm(prev => ({...prev, [key]: value}));
 
-    function addScreenshot() {
-        const id = nextScreenshotId.current++;
-        setScreenshotLinks(links => [...links, {id, value: "", autoFocus: true}]);
-    }
-
-    function pasteScreenshots(text: string) {
-        const pasted = text.split(/\r?\n/).map(link => link.trim()).filter(Boolean);
-        if (!pasted.length) return;
-
-        const entries = pasted.map(value => ({id: nextScreenshotId.current++, value}));
-        setScreenshotLinks(links => [...links.filter(link => link.value.trim()), ...entries]);
-    }
-
     const validate = (): boolean => {
         const missing: string[] = [];
         if (!form.status) missing.push(tr('editGame.statusLabel'));
@@ -95,6 +81,10 @@ export default function AddGameModal() {
         if (manual && !form.title?.trim()) missing.push(tr("screens.localMode.gameTitle"));
         if (missing.length > 0) {
             Alert.alert(tr('addGame.requiredAlert'), missing.join('\n'));
+            return false;
+        }
+        if (form.progress_mode?.startsWith("local_") && !validTrackerProgress(form.progress_value, form.progress_total)) {
+            Alert.alert(tr("editGame.errorTitle"), tr("screens.localMode.trackerProgressError"));
             return false;
         }
         if (form.progress_value !== undefined && form.progress_total !== undefined && form.progress_value > form.progress_total) {
@@ -105,28 +95,14 @@ export default function AddGameModal() {
     };
 
     const handleAdd = async () => {
-        if (saving || !validate()) return;
-
-        const poster = manual ? localImageUrl(posterLink.trim()) : undefined;
-        const screenshots: string[] = [];
-        if (manual) {
-            const links = screenshotLinks.map(link => link.value.trim()).filter(Boolean);
-            for (const link of links) {
-                const url = localImageUrl(link);
-                if (url) screenshots.push(url);
-            }
-            if ((posterLink.trim() && !poster) || screenshots.length !== links.length) {
-                Alert.alert(tr("editGame.errorTitle"), tr("screens.localMode.invalidGameImageUrl"));
-                return;
-            }
-        }
+        if (saving || picking || !validate()) return;
 
         const completeGame: Game = {
             title: manual ? form.title?.trim() ?? '' : ravgGame.title ?? '',
             game_id: ravgGame.game_id ?? '',
-            image_url: manual ? poster : ravgGame.image_url,
+            image_url: ravgGame.image_url,
             background_image: ravgGame.background_image,
-            screenshot_urls: manual ? [...new Set(screenshots)] : ravgGame.screenshot_urls,
+            screenshot_urls: manual ? [] : ravgGame.screenshot_urls,
             genre: ravgGame.genre,
             publisher: ravgGame.publisher,
             releaseDate: ravgGame.releaseDate ?? '',
@@ -149,7 +125,7 @@ export default function AddGameModal() {
 
         if (isLocal) setSaving(true);
         try {
-            await addGame(completeGame, isLocal ? selectedGroupIds : undefined);
+            await addGame(completeGame, isLocal ? selectedGroupIds : undefined, isLocal ? photos : undefined);
             if (!isLocal) {
                 for (const groupId of selectedGroupIds) await addGameToGroup(completeGame.game_id, groupId);
             }
@@ -244,7 +220,7 @@ export default function AddGameModal() {
                             setForm(prev => ({
                                 ...prev,
                                 platform: value,
-                                progress_mode: PLATFORM_PROGRESS_MODE[value],
+                                progress_mode: Object.hasOwn(PLATFORM_PROGRESS_MODE, value) ? PLATFORM_PROGRESS_MODE[value] : undefined,
                             }));
                         }}
                     />
@@ -253,8 +229,8 @@ export default function AddGameModal() {
                 <View style={{flexDirection: "row", alignItems: "center", gap: 8}}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.progressLabel')}</Text>
                     <SelectMenu
-                        label={form.progress_mode ? PROGRESS_MODES.find(m => m.key === form.progress_mode)?.label : tr('editGame.progressDefault')}
-                        options={PROGRESS_MODES.map(m => ({label: m.label, value: m.key}))}
+                        label={form.progress_mode ? progressModes.find(m => m.key === form.progress_mode)?.label : tr('editGame.progressDefault')}
+                        options={progressModes.map(m => ({label: m.label, value: m.key}))}
                         selected={form.progress_mode}
                         onSelect={value => patch('progress_mode', value)}
                     />
@@ -267,7 +243,9 @@ export default function AddGameModal() {
                         backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
                     }]}
                                value={form.progress_value?.toString() ?? ''}
-                               onChangeText={v => patch('progress_value', v === '' ? undefined : parseInt(v))}
+                               onChangeText={v => {
+                                   if (/^\d*$/.test(v)) patch('progress_value', v === '' ? undefined : Number(v));
+                               }}
                                keyboardType="numeric"
                                placeholder={tr('editGame.achievementPlaceholder')}
                                placeholderTextColor={t.secondaryText}
@@ -278,7 +256,9 @@ export default function AddGameModal() {
                         backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
                     }]}
                                value={form.progress_total?.toString() ?? ''}
-                               onChangeText={v => patch('progress_total', v === '' ? undefined : parseInt(v))}
+                               onChangeText={v => {
+                                   if (/^\d*$/.test(v)) patch('progress_total', v === '' ? undefined : Number(v));
+                               }}
                                keyboardType="numeric"
                                placeholder={tr('editGame.achievementPlaceholder')}
                                placeholderTextColor={t.secondaryText}
@@ -308,37 +288,8 @@ export default function AddGameModal() {
                     />
                 </View>
 
-                {manual && (
-                    <View style={styles.imageFields}>
-                        <LocalImageLinkInput label={tr("screens.localMode.posterUrl")}
-                                             value={posterLink} onChangeText={setPosterLink} poster/>
-                        <View style={styles.screenshotFields}>
-                            <Text style={[styles.label, {color: t.text}]}>{tr("screens.localMode.screenshotUrls")}</Text>
-                            {screenshotLinks.map(({id, value, autoFocus}, index) => (
-                                <LocalImageLinkInput key={id} label={tr("screens.localMode.screenshotUrl", {number: index + 1})}
-                                                     value={value} autoFocus={autoFocus}
-                                                     onChangeText={url => setScreenshotLinks(links =>
-                                                         links.map(link => link.id === id ? {...link, value: url} : link))}
-                                                     onRemove={() => setScreenshotLinks(links => links.filter(link => link.id !== id))}
-                                                     removeLabel={tr("screens.localMode.removeScreenshot", {number: index + 1})}/>
-                            ))}
-                            <View style={styles.screenshotActions}>
-                                <Pressable accessibilityRole="button" accessibilityLabel={tr("screens.localMode.addScreenshot")}
-                                           onPress={addScreenshot} style={styles.addScreenshot}>
-                                    <SymbolView name="plus.circle" size={20} tintColor={t.accent}/>
-                                    <Text style={{color: t.accent, fontWeight: "600"}}>{tr("screens.localMode.addScreenshot")}</Text>
-                                </Pressable>
-                                {isPasteButtonAvailable && (
-                                    <ClipboardPasteButton accessibilityLabel={tr("screens.localMode.pasteScreenshots")}
-                                                          acceptedContentTypes={["plain-text", "url"]} displayMode="labelOnly"
-                                                          style={styles.pasteScreenshots} onPress={data => {
-                                                              if (data.type === "text") pasteScreenshots(data.text);
-                                                          }}/>
-                                )}
-                            </View>
-                        </View>
-                    </View>
-                )}
+                {isLocal && <LocalGamePhotos changes={photos} onChange={setPhotos} picking={picking}
+                                               setPicking={setPicking} saving={saving}/>}
 
                 {!manual && (
                     <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}}>
@@ -408,11 +359,12 @@ export default function AddGameModal() {
                             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                         }
                     }}
-                    disabled={saving}
+                    disabled={saving || picking}
                     accessibilityLabel={tr('addGame.addButton')}
                     style={[styles.saveButton, {backgroundColor: t.accent}]}
                 >
-                    <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('addGame.addButton')}</Text>
+                    {saving ? <ActivityIndicator color="#fff"/> :
+                        <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('addGame.addButton')}</Text>}
                 </Pressable>
             </View>
         </ScrollView>
@@ -454,11 +406,6 @@ const styles = StyleSheet.create({
         maxWidth: 80,
         textAlign: 'center',
     },
-    imageFields: {gap: 16, marginVertical: 8},
-    screenshotFields: {gap: 10},
-    screenshotActions: {flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12},
-    pasteScreenshots: {width: 96, height: 44},
-    addScreenshot: {flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 8, minHeight: 44},
     notesInput: {
         borderRadius: 10,
         padding: 12,

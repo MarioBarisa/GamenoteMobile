@@ -1,11 +1,9 @@
 import {screenContent} from "@/constants/layout";
 import {ScreenFlatList} from "@/components/ScreenViewport";
-import {useGamePresentation} from "@/context/localMode";
-import {Image} from "expo-image";
+import GroupPoster from "@/components/GroupPoster";
 import {RefreshControl, Text, View, StyleSheet, TouchableOpacity} from "react-native";
 import {useTheme} from "@/context/theme";
 import {useGroups} from "@/context/GroupsContext";
-import {Ionicons} from "@expo/vector-icons";
 import {useUserGames} from "@/hooks/useUserGames";
 import {useMemo} from "react";
 import {router} from "expo-router";
@@ -17,7 +15,6 @@ import {useTranslation} from "react-i18next";
 export default function GroupsIndex() {
     const {t: tr} = useTranslation();
     const {themeColors: t} = useTheme();
-    const {isLocal, imageUrl} = useGamePresentation();
     const {groups, getGamesInGroup, refreshGroups, isLoading: isLoadingGroups} = useGroups();
 
     const getGameCountLabel = (n: number) => {
@@ -28,8 +25,7 @@ export default function GroupsIndex() {
     const {games, refresh: refreshGames, isLoading: isLoadingGames} = useUserGames();
     const gamesMap = useMemo(() => new Map(games.map(g => [g.db_id ?? g.game_id, g])), [games]);
 
-    const getGroupGameImages = (groupId: string) => {
-        const gameIds = getGamesInGroup(groupId);
+    const getGroupGameImages = (gameIds: string[]) => {
         const found = gameIds
             .slice(0, 4)
             .map(gameId => gamesMap.get(gameId))
@@ -56,8 +52,9 @@ export default function GroupsIndex() {
                 </Text>
             }
             renderItem={({item: group}) => {
-                const groupGames = getGroupGameImages(group.id);
-                const realCount = getGamesInGroup(group.id).length;
+                const gameIds = getGamesInGroup(group.id);
+                const groupGames = getGroupGameImages(gameIds);
+                const realCount = gameIds.length;
 
                 return (
                     <TouchableOpacity
@@ -98,19 +95,7 @@ export default function GroupsIndex() {
                             <View style={styles.gameImagesRow}>
                                 {groupGames.map((game, index) => (
                                     <View key={index} style={styles.gameImageWrapper}>
-                                        {imageUrl(game?.image_url) ? (
-                                            <Image
-                                                source={{uri: imageUrl(game?.image_url)}}
-                                                style={styles.gameImage}
-                                                contentFit="cover"
-                                                cachePolicy={isLocal ? "memory" : "memory-disk"}
-                                                transition={{duration: 200, effect: "cross-dissolve"}}
-                                            />
-                                        ) : (
-                                            <View style={[styles.gameImage, styles.gameImagePlaceholder, {backgroundColor: t.background}]}>
-                                                <Ionicons name="image-outline" size={18} color={t.secondaryText}/>
-                                            </View>
-                                        )}
+                                        <GroupPoster game={game} style={styles.gameImage} iconSize={18}/>
                                     </View>
                                 ))}
                             </View>
@@ -159,9 +144,5 @@ const styles = StyleSheet.create({
         width: '100%',
         height: 90,
         borderRadius: 6,
-    },
-    gameImagePlaceholder: {
-        justifyContent: 'center',
-        alignItems: 'center',
     },
 });

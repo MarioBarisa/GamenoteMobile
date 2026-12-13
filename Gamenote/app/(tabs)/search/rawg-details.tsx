@@ -118,16 +118,16 @@ export default function RAWGDetailsScreen() {
       return () => controller.abort();
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
 
     const fetchAll = async () => {
       const [details, shots, series] = await Promise.all([
-        getGameDetails(id),
-        getGameScreenshots(id),
-        getGameSeries(id),
+        getGameDetails(id, controller.signal),
+        getGameScreenshots(id, controller.signal),
+        getGameSeries(id, controller.signal),
       ]);
 
-      if (cancelled) return;
+      if (controller.signal.aborted) return;
 
       if (details) {
         setEnrichedData(details);
@@ -147,7 +147,7 @@ export default function RAWGDetailsScreen() {
     };
 
     fetchAll();
-    return () => { cancelled = true; };
+    return () => controller.abort();
   }, [id, isLocal]);
 
   if (!rawgData) {

@@ -4,28 +4,18 @@ import { RAWG_API_KEY } from '@/constants/env'
 
 const BASE_URL = 'https://api.gamenote.eu/api/'
 
-export async function searchGames(query: string, page = 1) {
-  try {
-    const response = await fetch(
-      `${BASE_URL}/games?key=${RAWG_API_KEY}&search=${query}&page=${page}&page_size=20`
-    )
-
-    if (!response.ok) {
-      console.error('Greška pri dohvaćanju igara')
-      return { results: [] }
-    }
-
-    return await response.json()
-  } catch (err) {
-    console.error(err)
-    return { results: [] }
-  }
+export async function searchGames(query: string, page = 1, signal?: AbortSignal) {
+  const response = await fetch(
+    `${BASE_URL}/games?key=${RAWG_API_KEY}&search=${encodeURIComponent(query.trim())}&page=${page}&page_size=20`, {signal}
+  )
+  if (!response.ok) throw new Error("catalogSearch")
+  return response.json()
 }
 
-export async function getGameDetails(id: string) {
+export async function getGameDetails(id: string, signal?: AbortSignal) {
   try {
     const response = await fetch(
-      `${BASE_URL}/games/${id}?key=${RAWG_API_KEY}`
+      `${BASE_URL}/games/${id}?key=${RAWG_API_KEY}`, {signal}
     )
 
     if (!response.ok) {
@@ -35,15 +25,15 @@ export async function getGameDetails(id: string) {
 
     return await response.json()
   } catch (err) {
-    console.error(err)
+    if (!signal?.aborted) console.error(err)
     return null
   }
 }
 
-export async function getGameScreenshots(id: string) {
+export async function getGameScreenshots(id: string, signal?: AbortSignal) {
   try {
     const response = await fetch(
-      `${BASE_URL}/games/${id}/screenshots?key=${RAWG_API_KEY}`
+      `${BASE_URL}/games/${id}/screenshots?key=${RAWG_API_KEY}`, {signal}
     )
 
     if (!response.ok) {
@@ -54,7 +44,7 @@ export async function getGameScreenshots(id: string) {
     const data = await response.json()
     return data.results
   } catch (err) {
-    console.error(err)
+    if (!signal?.aborted) console.error(err)
     return []
   }
 }
@@ -166,9 +156,9 @@ export async function getThisYearGames() {
   }
 }
 
-export async function getGameSeries(gameId: string) {
+export async function getGameSeries(gameId: string, signal?: AbortSignal) {
   try {
-    const response = await fetch(`${BASE_URL}/games/${gameId}/game-series?key=${RAWG_API_KEY}`)
+    const response = await fetch(`${BASE_URL}/games/${gameId}/game-series?key=${RAWG_API_KEY}`, {signal})
 
     if (!response.ok) {
       console.error('Greška pri dohvaćanju serijala igara')
@@ -177,7 +167,7 @@ export async function getGameSeries(gameId: string) {
 
     return await response.json()
   } catch (err) {
-    console.error('Game series API error:', err)
+    if (!signal?.aborted) console.error('Game series API error:', err)
     return { results: [] }
   }
 }

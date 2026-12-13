@@ -153,6 +153,12 @@ export default function ManageAccountModal() {
                     cachePolicy="memory-disk"
                     transition={{duration: 200, effect: "cross-dissolve"}}
                 />
+            </View>
+
+            <View style={styles.section}>
+                <Text style={[styles.sectionTitle, {color: t.text}]}>
+                    {tr('profile.manageAccountAvatarUrlLabel')}
+                </Text>
                 <TextInput
                     style={[
                         styles.input,
@@ -161,6 +167,7 @@ export default function ManageAccountModal() {
                             backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA',
                         },
                     ]}
+                    keyboardType="url"
                     value={avatarInputUrl}
                     onChangeText={setAvatarInputUrl}
                     placeholder={tr('profile.manageAccountAvatarUrlPlaceholder')}

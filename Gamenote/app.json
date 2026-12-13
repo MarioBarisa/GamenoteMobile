@@ -80,6 +80,14 @@
       "@react-native-community/datetimepicker",
       "expo-font",
       "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Gamenote koristi odabrane fotografije za lokalnu profilnu sliku, postere i snimke zaslona.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
       "expo-status-bar",
       "expo-localization",
       [

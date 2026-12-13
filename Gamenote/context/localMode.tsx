@@ -1,19 +1,23 @@
-import {createContext, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from "react";
+import {createContext, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
+import {SQLiteProvider, type SQLiteDatabase} from "expo-sqlite";
+import {DATABASE_NAME} from "@/services/localDatabase";
 import {AppState} from "react-native";
 import {useAuth} from "@/context/auth";
 import {isCloudSourceAvailable, useSettings} from "@/context/settings";
-import {deleteLocalProfile, getLocalState, loadLocalData, localImageUrl, subscribeLocalData, type LocalProfile} from "@/services/localData";
+import {initializeLocalData, deleteLocalProfile, getLocalState, loadLocalData, localImageUrl, subscribeLocalData, type LocalDocument} from "@/services/localData";
 import {disableLocalMirror, syncLocalMirror} from "@/services/localMirror";
 import {hasIgdbCredentials} from "@/services/igdbApi";
 import {STATUS_PLATFORM} from "@/common/StatusCommons";
 import {useTheme} from "@/context/theme";
 
-function useLocalModeState() {
+function useLocalModeState(reopenDatabase: () => void) {
     const {localModeEnabled, activeSource, activateLocalMode, setActiveSource} = useSettings();
-    const {session, knownCloudUserId, username, avatarUrl} = useAuth();
+    const {phase, session, knownCloudUserId, username} = useAuth();
     const cloudUserId = activeSource === "cloud" ? session?.user.id : undefined;
-    const {document, size, error, resetRevision} = useSyncExternalStore(subscribeLocalData, getLocalState, getLocalState);
+    const {document, avatar, size, error, issue, legacyRemaining, resetRevision} = useSyncExternalStore(subscribeLocalData, getLocalState, getLocalState);
+    const [changingSource, setChangingSource] = useState(false);
     const [returnToCloudProfile, setReturnToCloudProfile] = useState(false);
+    const switchingToCloud = returnToCloudProfile && activeSource === "cloud" && phase === "starting";
     const [igdbConfigured, setIgdbConfigured] = useState<boolean | null>(null);
     const [mirrorBusy, setMirrorBusy] = useState(false);
     const [mirrorError, setMirrorError] = useState(false);
@@ -27,17 +31,23 @@ function useLocalModeState() {
         current.current = {cloudUserId, knownCloudUserId, localModeEnabled, mirrorEnabled};
     }, [cloudUserId, knownCloudUserId, localModeEnabled, mirrorEnabled]);
 
+    const initializeStorage = useCallback((db: SQLiteDatabase) => initializeLocalData(db, !current.current.localModeEnabled), []);
+
     const refreshIgdbStatus = useCallback(async () => {
         setIgdbConfigured(await hasIgdbCredentials());
     }, []);
 
     useEffect(() => {
         if (!localModeEnabled) return;
-        loadLocalData().catch(() => {});
-        refreshIgdbStatus().catch(() => setIgdbConfigured(false));
-    }, [localModeEnabled, refreshIgdbStatus]);
+        if (!getLocalState().document && !getLocalState().error) void loadLocalData().catch(() => {});
+        let active = true;
+        void hasIgdbCredentials().catch(() => false).then(configured => {
+            if (active) setIgdbConfigured(configured);
+        });
+        return () => { active = false; };
+    }, [localModeEnabled]);
 
-    const runMirror = useCallback(async (initialProfile?: LocalProfile) => {
+    const runMirror = useCallback(async (initialProfile?: {name: string}) => {
         const userId = current.current.cloudUserId;
         if (!userId || !isCloudSourceAvailable() || !current.current.localModeEnabled || (!initialProfile && !current.current.mirrorEnabled)) return;
         const isCurrent = () => current.current.localModeEnabled && (isCloudSourceAvailable()
@@ -45,18 +55,20 @@ function useLocalModeState() {
         await syncLocalMirror(userId, isCurrent, initialProfile);
     }, []);
 
+    const flushMirror = useCallback(() => {
+        clearTimeout(timer.current);
+        timer.current = undefined;
+        const work = syncing.current ? syncing.current.then(() => runMirror()) : runMirror();
+        const job = work.then(() => setMirrorError(false), () => setMirrorError(true));
+        syncing.current = job;
+        void job.finally(() => { if (syncing.current === job) syncing.current = null; });
+    }, [runMirror]);
+
     const requestMirrorRefresh = useCallback(() => {
         if (!current.current.mirrorEnabled || !current.current.cloudUserId || !current.current.localModeEnabled) return;
         clearTimeout(timer.current);
-        timer.current = setTimeout(() => {
-            timer.current = undefined;
-            const job = (syncing.current ?? Promise.resolve()).then(() => runMirror()).then(() => {
-                setMirrorError(false);
-            }, () => { setMirrorError(true); });
-            syncing.current = job;
-            void job.finally(() => { if (syncing.current === job) syncing.current = null; });
-        }, 200);
-    }, [runMirror]);
+        timer.current = setTimeout(flushMirror, 200);
+    }, [flushMirror]);
 
     useEffect(() => {
         if (!cloudUserId || !mirrorEnabled || !localModeEnabled) return;
@@ -75,7 +87,6 @@ function useLocalModeState() {
         try {
             if (enabled) await runMirror({
                 name: typeof username === "string" ? username : "",
-                profileUrl: typeof avatarUrl === "string" ? avatarUrl : "",
             });
             else await disableLocalMirror(userId);
         } catch {
@@ -83,12 +94,17 @@ function useLocalModeState() {
         } finally {
             setMirrorBusy(false);
         }
-    }, [avatarUrl, runMirror, username]);
+    }, [runMirror, username]);
 
     const eraseLocalProfile = useCallback(async () => {
         await deleteLocalProfile();
         setMirrorError(false);
     }, []);
+
+    function retryStorage() {
+        if (issue === "open") reopenDatabase();
+        else void loadLocalData().catch(() => {});
+    }
 
     const openLocalLibrary = useCallback(async () => {
         await loadLocalData();
@@ -96,38 +112,65 @@ function useLocalModeState() {
     }, [activateLocalMode]);
 
     const switchSource = useCallback(async () => {
-        if (activeSource === "cloud") {
-            await loadLocalData();
-            if (current.current.mirrorEnabled && (timer.current || syncing.current)) {
-                const pending = timer.current;
-                clearTimeout(pending);
-                timer.current = undefined;
-                const inProgress = syncing.current ?? Promise.resolve();
-                const job = pending ? inProgress.then(() => runMirror()).catch(() => {}) : inProgress;
-                await Promise.race([job, new Promise(resolve => setTimeout(resolve, 600))]);
-            }
-        }
-        setReturnToCloudProfile(activeSource === "local");
+        setChangingSource(true);
         try {
+            if (activeSource === "cloud") {
+                if (!getLocalState().document) await loadLocalData();
+                if (current.current.mirrorEnabled && timer.current) flushMirror();
+                const pending = syncing.current;
+                if (pending) {
+                    // Ograniči čekanje pri sporoj vezi.
+                    let timeout: ReturnType<typeof setTimeout> | undefined;
+                    const limit = new Promise<void>(resolve => { timeout = setTimeout(resolve, 600); });
+                    await Promise.race([pending, limit]);
+                    clearTimeout(timeout);
+                }
+            }
+            setReturnToCloudProfile(activeSource === "local");
             await setActiveSource(activeSource === "cloud" ? "local" : "cloud");
         } catch (error) {
             setReturnToCloudProfile(false);
             throw error;
+        } finally {
+            setChangingSource(false);
         }
-    }, [activeSource, runMirror, setActiveSource]);
+    }, [activeSource, flushMirror, setActiveSource]);
 
     return {
-        localModeEnabled, activeSource, openLocalLibrary, switchSource, returnToCloudProfile, setReturnToCloudProfile, document, storageSize: size, storageError: error,
-        eraseLocalProfile, resetRevision, mirrorEnabled, mirrorBusy, mirrorError, knownCloudUserId, canChangeMirror: Boolean(cloudUserId),
+        localModeEnabled, activeSource: switchingToCloud ? "local" as const : activeSource, switchingToCloud, changingSource,
+        openLocalLibrary, switchSource, returnToCloudProfile, setReturnToCloudProfile, document, avatar, storageSize: size, storageError: error,
+        initializeStorage, storageIssue: issue, retryStorage, legacyRemaining, eraseLocalProfile, resetRevision, mirrorEnabled, mirrorBusy, mirrorError, knownCloudUserId, canChangeMirror: Boolean(cloudUserId),
         setMirrorEnabled, requestMirrorRefresh, igdbConfigured, refreshIgdbStatus,
     };
 }
 
 const LocalModeContext = createContext<ReturnType<typeof useLocalModeState> | null>(null);
 
+type Presentation = {
+    isLocal: boolean;
+    custom: LocalDocument["platformColors"];
+    trackers: LocalDocument["trackers"];
+};
+const PresentationContext = createContext<Presentation | null>(null);
+
+function handleOpenError() {
+    void initializeLocalData(null);
+}
+
 export function LocalModeProvider({children}: {children: ReactNode}) {
-    const value = useLocalModeState();
-    return <LocalModeContext.Provider value={value}>{children}</LocalModeContext.Provider>;
+    const [attempt, setAttempt] = useState(0);
+    const value = useLocalModeState(() => setAttempt(previous => previous + 1));
+    const ready = value.activeSource === "cloud" || value.document || value.storageError;
+    const isLocal = value.activeSource === "local";
+    const custom = isLocal ? value.document?.platformColors : undefined;
+    const trackers = isLocal ? value.document?.trackers : undefined;
+    const presentation = useMemo(() => ({isLocal, custom, trackers}), [isLocal, custom, trackers]);
+    return <LocalModeContext.Provider value={value}>
+        <SQLiteProvider key={attempt} databaseName={DATABASE_NAME} onInit={value.initializeStorage} onError={handleOpenError}>
+            {null}
+        </SQLiteProvider>
+        <PresentationContext.Provider value={presentation}>{ready && children}</PresentationContext.Provider>
+    </LocalModeContext.Provider>;
 }
 
 export function useLocalMode() {
@@ -137,17 +180,17 @@ export function useLocalMode() {
 }
 
 export function useGamePresentation() {
-    const {activeSource, document} = useLocalMode();
+    const presentation = useContext(PresentationContext);
     const {themeColors} = useTheme();
-    const isLocal = activeSource === "local";
+    if (!presentation) throw new Error("LocalModeProvider");
+    const {isLocal, custom, trackers} = presentation;
     const imageUrl = isLocal ? localImageUrl : (url?: string) => url;
     const platformStyle = (name?: string) => {
         if (!name) return undefined;
         const standard = Object.hasOwn(STATUS_PLATFORM, name) ? STATUS_PLATFORM[name] : undefined;
         if (!isLocal) return standard;
-        const custom = document?.platformColors;
         const color = custom && Object.hasOwn(custom, name) ? custom[name] : undefined;
         return {label: standard?.label ?? name, text: color ?? standard?.text ?? themeColors.secondaryText};
     };
-    return {isLocal, imageUrl, platformStyle};
+    return {isLocal, imageUrl, platformStyle, trackers};
 }

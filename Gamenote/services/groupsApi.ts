@@ -1,3 +1,4 @@
+import type {GameGroup} from '@/common/groups'
 import { supabase } from './supabase'
 
 // Minimal groups API wrapper
@@ -5,14 +6,26 @@ import { supabase } from './supabase'
 // groups(id, user_id, name, type, rating, created_at)
 // game_groups(id, user_id, game_id, group_id)
 
-export async function listGroups(userId: string) {
-  const { data, error } = await supabase
-    .from('groups')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
+export async function listGroups(userId: string, signal?: AbortSignal) {
+  const query = supabase.from('groups').select('*').eq('user_id', userId).order('created_at', { ascending: false })
+  const { data, error } = await (signal ? query.abortSignal(signal) : query)
   if (error) throw error
   return data || []
+}
+
+export async function listMemberships(userId: string, signal: AbortSignal): Promise<GameGroup[]> {
+  const links: GameGroup[] = []
+  const pageSize = 500
+  for (;;) {
+    signal.throwIfAborted()
+    const query = supabase.from('game_groups').select('*').eq('user_id', userId).order('id').limit(pageSize)
+    if (links.length) query.gt('id', links[links.length - 1].id)
+    const {data, error} = await query.abortSignal(signal)
+    if (error) throw error
+    if (!data?.length) return links
+    links.push(...data)
+    if (data.length < pageSize) return links
+  }
 }
 
 export async function getGroup(groupId: string, userId: string) {

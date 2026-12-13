@@ -1,3 +1,5 @@
+import {RecapEntry} from "@/components/recap/Entry";
+import {useLocalAvatar} from "@/hooks/useLocalScreenshots";
 import {useLocalMode} from "@/context/localMode";
 import {useSettings} from "@/context/settings";
 import {screenContent} from "@/constants/layout";
@@ -5,7 +7,8 @@ import {ScreenScrollView} from "@/components/ScreenViewport";
 import {localImageUrl} from "@/services/localData";
 import {Image} from "expo-image";
 import {Text, StyleSheet, TextInput, View, Alert, Pressable, RefreshControl} from "react-native";
-import {useCallback, useLayoutEffect, useState} from "react";
+import {useCallback, useLayoutEffect, useMemo, useRef, useState} from "react";
+import Animated, {useAnimatedStyle, useSharedValue, withTiming} from "react-native-reanimated";
 import {useTheme} from "@/context/theme";
 import {useAuth} from "@/context/auth";
 import {SymbolView} from "expo-symbols";
@@ -53,18 +56,29 @@ function StatCard({  // reusable za stats
 export default function FavoritesScreen() {
     const {t: tr} = useTranslation();
     const {loggedIn, user, username, signIn, signOut, totpFactors, refreshSecurity, openRecoveredProfile, openProfileAfterSignIn, acknowledgeProfile} = useAuth();
-    const {activeSource, document, storageError, returnToCloudProfile, setReturnToCloudProfile} = useLocalMode();
+    const {activeSource, document, avatar: avatarBytes, storageError, returnToCloudProfile, setReturnToCloudProfile} = useLocalMode();
     const {claimLocalModeOnboarding} = useSettings();
     const isLocal = activeSource === "local";
     const localName = document?.profile.name || tr("screens.localMode.localProfile");
     const profileName = isLocal ? localName : user?.user_metadata?.name;
     const profileLine = isLocal ? localName : user?.email ?? username;
-    const avatar = isLocal ? localImageUrl(document?.profile.profileUrl) : user?.user_metadata?.avatar_url;
+    const localAvatar = useLocalAvatar(isLocal ? avatarBytes : null);
+    const avatar = isLocal ? localAvatar ?? localImageUrl(document?.profile.profileUrl) : user?.user_metadata?.avatar_url;
     const [failedAvatar, setFailedAvatar] = useState<string>();
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [signingIn, setSigningIn] = useState(false);
-    const {games, refresh, isLoading} = useUserGames();
+    const {games, refresh} = useUserGames();
+    const [refreshing, setRefreshing] = useState(false);
+    const previousSource = useRef(activeSource);
+    const opacity = useSharedValue(1);
+    const transition = useAnimatedStyle(() => ({opacity: opacity.get()}));
+    useLayoutEffect(() => {
+        if (previousSource.current === activeSource) return;
+        previousSource.current = activeSource;
+        opacity.set(0.65);
+        opacity.set(withTiming(1, {duration: 180}));
+    }, [activeSource, opacity]);
     const {themeColors: t} = useTheme();
     const navigation = useNavigation();
     const router = useRouter();
@@ -74,7 +88,7 @@ export default function FavoritesScreen() {
     }, [isLocal, claimLocalModeOnboarding, router]));
 
     useFocusEffect(useCallback(() => {
-        if (loggedIn && !isLocal) refreshSecurity().catch(() => {});
+        if (loggedIn && !isLocal) refreshSecurity("focus").catch(() => {});
     }, [isLocal, loggedIn, refreshSecurity]));
 
     useFocusEffect(useCallback(() => {
@@ -94,7 +108,7 @@ export default function FavoritesScreen() {
         });
     }, [navigation, profileName, tr]);
 
-    function userStats() {
+    const userInfo = useMemo(() => {
         const totalGames = games.length;
 
         let totalPlaytime = 0;
@@ -165,9 +179,17 @@ export default function FavoritesScreen() {
             funFact,
             bestGames,
         };
+    }, [games, tr]);
+
+    async function refreshProfile() {
+        setRefreshing(true);
+        try {
+            await Promise.all([refresh(), isLocal ? undefined : refreshSecurity().catch(() => {})]);
+        } finally {
+            setRefreshing(false);
+        }
     }
 
-    const userInfo = userStats();
     const accountSecured = totpFactors.length > 0;
     const platinum = hasPlatinum(userInfo, accountSecured);
 
@@ -177,13 +199,15 @@ export default function FavoritesScreen() {
             contentContainerStyle={loggedIn || isLocal ? screenContent.detail : screenContent.form}
             automaticallyAdjustKeyboardInsets
             keyboardShouldPersistTaps="handled"
-            refreshControl={<RefreshControl refreshing={isLoading} onRefresh={() => { refresh(); if (!isLocal) refreshSecurity().catch(() => {}); }} tintColor={t.accent} />}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshProfile} tintColor={t.accent} />}
         >
             {(loggedIn || isLocal) && (
-                <View style={styles.container}>
+                <Animated.View style={[styles.container, transition]}>
+                    <RecapEntry/>
                     {avatar && (!isLocal || avatar !== failedAvatar) ? (
                         <Image
                             source={{uri: avatar}}
+                            recyclingKey={avatar}
                             onError={isLocal ? () => setFailedAvatar(avatar) : undefined}
                             style={{
                                 width: 150,
@@ -542,11 +566,11 @@ export default function FavoritesScreen() {
                         </Pressable>
 
                     </View>}
-                </View>
+                </Animated.View>
             )}
 
             {!loggedIn && !isLocal && (
-                <View>
+                <Animated.View style={transition}>
                     <View style={{
                         flexDirection: "row",
                         flexWrap: "wrap",
@@ -672,7 +696,7 @@ export default function FavoritesScreen() {
                         </View>
                         <LocalModeEntry disabled={signingIn}/>
                     </View>
-                </View>
+                </Animated.View>
             )}
         </ScreenScrollView>
     );

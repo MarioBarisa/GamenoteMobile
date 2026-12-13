@@ -1,5 +1,5 @@
 import {GameGroup, Group} from "@/common/groups";
-import {createContext, ReactNode, useCallback, useContext, useEffect, useState, type SetStateAction} from "react";
+import {createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, type SetStateAction} from "react";
 import {MOCK_GAME_GROUPS, MOCK_GROUPS} from "@/constants/PLACEHOLDER_GROUPS.TSX";
 import {useAuth} from "@/context/auth";
 import {supabase} from "@/services/supabase";
@@ -45,10 +45,34 @@ export function GroupsProvider({children}: { children: ReactNode }) {
     return <GroupsContext.Provider value={activeSource === "local" ? local : cloud}>{children}</GroupsContext.Provider>;
 }
 
+function useMemberships(groups: Group[], links: GameGroup[]) {
+    return useMemo(() => {
+        const gamesByGroup = new Map<string, string[]>();
+        const groupsByGame = new Map<string, Set<string>>();
+        for (const link of links) {
+            const games = gamesByGroup.get(link.group_id) ?? [];
+            games.push(link.game_id);
+            gamesByGroup.set(link.group_id, games);
+            const ids = groupsByGame.get(link.game_id) ?? new Set<string>();
+            ids.add(link.group_id);
+            groupsByGame.set(link.game_id, ids);
+        }
+        return {
+            getGamesInGroup: (id: string) => gamesByGroup.get(id) ?? [],
+            getGroupsForGame: (id: string) => {
+                const ids = groupsByGame.get(id);
+                return ids ? groups.filter(group => ids.has(group.id)) : [];
+            },
+        };
+    }, [groups, links]);
+}
+
 function useLocalGroups(): GroupsContextType {
-    const {document, storageError} = useLocalMode();
-    const groups = document?.groups.map(group => ({...group, user_id: LOCAL_USER_ID})) ?? [];
-    const gameGroups = document?.game_groups.map(link => ({...link, user_id: LOCAL_USER_ID})) ?? [];
+    const {activeSource, document, storageError} = useLocalMode();
+    const local = activeSource === "local" ? document : null;
+    const groups = useMemo(() => local?.groups.map(group => ({...group, user_id: LOCAL_USER_ID})) ?? [], [local?.groups]);
+    const gameGroups = useMemo(() => local?.game_groups.map(link => ({...link, user_id: LOCAL_USER_ID})) ?? [], [local?.game_groups]);
+    const memberships = useMemberships(groups, gameGroups);
     const refreshGroups = useCallback(async () => { await loadLocalData().catch(() => {}); }, []);
     return {
         groups, gameGroups, isLoading: !document && !storageError,
@@ -58,8 +82,7 @@ function useLocalGroups(): GroupsContextType {
         removeGroup: deleteLocalGroup,
         addGameToGroup: addLocalGameToGroup,
         removeGameFromGroup: removeLocalGameFromGroup,
-        getGroupsForGame: gameId => groups.filter(group => gameGroups.some(link => link.group_id === group.id && link.game_id === gameId)),
-        getGamesInGroup: groupId => gameGroups.filter(link => link.group_id === groupId).map(link => link.game_id),
+        ...memberships,
         refreshGroups,
     };
 }
@@ -88,70 +111,43 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
     const setIsLoading = useCallback((value: boolean) => setGroupState("isLoading", value), [setGroupState]);
     const setError = useCallback((value: string | null) => setGroupState("error", value), [setGroupState]);
 
-    const loadGameGroups = useCallback(async () => {
-        if (!loggedIn || !session?.user.id) return;
-        try {
-            const allGameGroups: GameGroup[] = [];
-            const data = await groupsApi.listGroups(session.user.id);
-            for (const g of data) {
-                const games = await groupsApi.listGroupGames(g.id, session.user.id);
-                for (const gg of games) {
-                    allGameGroups.push({
-                        id: gg.id,
-                        user_id: gg.user_id,
-                        game_id: gg.game_id,
-                        group_id: gg.group_id,
-                        created_at: gg.created_at,
-                    });
-                }
-            }
-            return allGameGroups;
-        } catch (err) {
-            console.error('Failed to load game groups:', err);
-            return undefined;
-        }
-    }, [loggedIn, session?.user.id]);
+    const memberships = useMemberships(groups, gameGroups);
 
-    const refreshGroups = useCallback(async () => {
-        if (!loggedIn || !session?.user.id) {
-            setGroups(MOCK_GROUPS);
-            setGameGroups(MOCK_GAME_GROUPS);
-            return;
-        }
-
-        setIsLoading(true);
-        setError(null);
-        try {
-            const data = await groupsApi.listGroups(session.user.id);
-            setGroups(data.length > 0 ? data : []);
-            const gg = await loadGameGroups();
-            if (gg) setGameGroups(gg);
-            requestMirrorRefresh();
-        } catch (err) {
+    const pending = useRef<AbortController | null>(null);
+    const fetchGroups = useCallback(async (manual: boolean) => {
+        if (!owner) return;
+        pending.current?.abort();
+        const controller = new AbortController();
+        pending.current = controller;
+        return Promise.all([
+            groupsApi.listGroups(owner, controller.signal),
+            groupsApi.listMemberships(owner, controller.signal),
+        ]).then(([collections, links]) => {
+            if (controller.signal.aborted) return;
+            setGroups(collections);
+            setGameGroups(links);
+            if (manual) requestMirrorRefresh();
+        }).catch(err => {
+            if (controller.signal.aborted) return;
             console.error('Failed to refresh groups:', err);
             setError('Failed to load groups');
-        } finally {
-            setIsLoading(false);
-        }
-    }, [loggedIn, session?.user.id, loadGameGroups, requestMirrorRefresh, setGroups, setGameGroups, setIsLoading, setError]);
+        }).finally(() => {
+            if (pending.current === controller) pending.current = null;
+            if (manual && !controller.signal.aborted) setIsLoading(false);
+        });
+    }, [owner, requestMirrorRefresh, setGroups, setGameGroups, setIsLoading, setError]);
 
     useEffect(() => {
-        if (!isCloud) return;
-        if (!loggedIn || !session?.user.id) {
-            setGroups(MOCK_GROUPS);
-            setGameGroups(MOCK_GAME_GROUPS);
-            return;
-        }
+        void fetchGroups(false);
+        return () => pending.current?.abort();
+    }, [fetchGroups]);
 
-        let active = true;
-        groupsApi.listGroups(session.user.id).then(async (data) => {
-            if (!active) return;
-            setGroups(data.length > 0 ? data : []);
-            const gg = await loadGameGroups();
-            if (active && gg) setGameGroups(gg);
-        }).catch(error => { if (active) console.error(error); });
-        return () => { active = false; };
-    }, [isCloud, loggedIn, session?.user.id, loadGameGroups, setGroups, setGameGroups]);
+    const refreshGroups = useCallback(async () => {
+        if (!owner) return;
+        setIsLoading(true);
+        setError(null);
+        await fetchGroups(true);
+    }, [owner, fetchGroups, setIsLoading, setError]);
 
     const addGroup = async (data: Omit<Group, "id" | "created_at"> & Partial<Pick<Group, "id" | "created_at">>) => {
         if (!loggedIn || !session?.user.id) {
@@ -215,7 +211,7 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
         }
     };
 
-    const resolveGameId = useCallback(async (gameId: string): Promise<string> => {
+    async function resolveGameId(gameId: string): Promise<string> {
         const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         if (uuidRegex.test(gameId)) return gameId;
 
@@ -229,7 +225,7 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
             .maybeSingle();
 
         return data?.id ?? gameId;
-    }, [session?.user.id]);
+    }
 
     const addGameToGroup = async (gameId: string, groupId: string) => {
         const resolvedId = await resolveGameId(gameId);
@@ -287,22 +283,11 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
         }
     };
 
-    const getGroupsForGame = (gameId: string): Group[] => {
-        const groupIds = gameGroups
-            .filter((gg) => gg.game_id === gameId)
-            .map((gg) => gg.group_id);
-        return groups.filter((g) => groupIds.includes(g.id));
-    };
-
-    const getGamesInGroup = (groupId: string): string[] =>
-        gameGroups.filter((g) => g.group_id === groupId).map((g) => g.game_id);
-
-
     return {
         groups, gameGroups, isLoading, error,
         addGroup, updateGroup, removeGroup,
         addGameToGroup, removeGameFromGroup,
-        getGroupsForGame, getGamesInGroup, refreshGroups,
+        ...memberships, refreshGroups,
     };
 }
 

@@ -23,10 +23,11 @@ function useAuthState() {
     setSnapshot({phase: "starting", session: null, user: null});
   }
   const revision = useRef(0);
+  const verifiedAt = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const recoveredSession = useRef<Session | null>(null);
+  const [recoveredSession, setRecoveredSession] = useState<Session | null>(null);
   const signingIn = useRef(false);
-  const profileSession = useRef<Session | null>(null);
+  const [profileSession, setProfileSession] = useState<Session | null>(null);
 
   const publish = useCallback((next: Snapshot) => {
     if (!isCloudSourceAvailable()) return;
@@ -40,8 +41,8 @@ function useAuthState() {
     clearTimeout(timer.current);
     const check = ++revision.current;
     if (!session) {
-      recoveredSession.current = null;
-      profileSession.current = null;
+      setRecoveredSession(null);
+      setProfileSession(null);
       publish({phase: "guest", session: null, user: null});
       return;
     }
@@ -49,8 +50,8 @@ function useAuthState() {
     const previous = current.current;
     const same = sameSession(previous.session, session);
     if (!same) {
-      recoveredSession.current = null;
-      profileSession.current = signingIn.current ? session : null;
+      setRecoveredSession(null);
+      setProfileSession(signingIn.current ? session : null);
     }
     const nextAal = sessionClaims(session).aal;
     const hasPendingTotp = nextAal === "aal1" && verifiedTotp(session.user).length > 0;
@@ -73,7 +74,9 @@ function useAuthState() {
       try {
         const user = await inspectSession(session);
         if (check !== revision.current) return;
-        publish({phase: sessionPhase(session, user), session, user});
+        const phase = sessionPhase(session, user);
+        if (phase === "ready") verifiedAt.current = Date.now();
+        publish({phase, session, user});
       } catch {
         if (check === revision.current && !keepReady) publish({phase: "error", session, user: null});
       } finally {
@@ -81,6 +84,11 @@ function useAuthState() {
       }
     }, 0);
   }, [publish]);
+
+  const cancelSessionCheck = useCallback(() => {
+    revision.current++;
+    clearTimeout(timer.current);
+  }, []);
 
   useEffect(() => {
     if (!cloudActive) return;
@@ -101,17 +109,17 @@ function useAuthState() {
     });
     return () => {
       active = false;
-      revision.current++;
+      cancelSessionCheck();
       void supabase.auth.stopAutoRefresh();
       clearTimeout(watchdog);
-      clearTimeout(timer.current);
       appState.remove();
       subscription.unsubscribe();
     };
-  }, [checkSession, cloudActive]);
+  }, [cancelSessionCheck, checkSession, cloudActive]);
 
-  const refreshSecurity = useCallback(async () => {
+  const refreshSecurity = useCallback(async (reason?: "focus") => {
     if (!isCloudSourceAvailable()) return;
+    if (reason === "focus" && current.current.phase === "ready" && Date.now() - verifiedAt.current < 1000) return;
     const expected = current.current.session;
     if (!expected) return;
     checkSession(await requireSession(expected));
@@ -129,11 +137,11 @@ function useAuthState() {
 
   const recoverSignIn = async (code: string) => {
     if (!pendingSession) throw new Error("session");
-    if (!sameSession(recoveredSession.current, pendingSession)) {
+    if (!sameSession(recoveredSession, pendingSession)) {
       const result = await recoveryCodes(pendingSession, {action: "recover", code});
       if (!result.recovered) throw new Error("unavailable");
       await requireSession(pendingSession);
-      recoveredSession.current = pendingSession;
+      setRecoveredSession(pendingSession);
     }
     const {data, error} = await supabase.auth.refreshSession();
     if (error || !data.session || !sameSession(pendingSession, data.session)) throw new Error("recoveryRefresh");
@@ -166,8 +174,8 @@ function useAuthState() {
   };
 
   const acknowledgeProfile = useCallback(() => {
-    recoveredSession.current = null;
-    profileSession.current = null;
+    setRecoveredSession(null);
+    setProfileSession(null);
   }, []);
 
   return {
@@ -184,8 +192,8 @@ function useAuthState() {
     recoverSignIn,
     cancelSignIn,
     updatePassword,
-    openRecoveredProfile: sameSession(recoveredSession.current, session),
-    openProfileAfterSignIn: sameSession(profileSession.current, session),
+    openRecoveredProfile: sameSession(recoveredSession, session),
+    openProfileAfterSignIn: sameSession(profileSession, session),
     acknowledgeProfile,
     signIn,
     signUp: supabaseAuth.signUp,

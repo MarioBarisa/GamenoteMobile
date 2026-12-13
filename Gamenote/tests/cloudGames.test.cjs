@@ -50,6 +50,7 @@ let library;
 const react = {
     createContext: value => ({Provider: "provider", defaultValue: value}),
     useCallback: fn => fn,
+    useMemo: fn => fn(),
     useContext: () => null,
     useEffect: () => {},
     useState: initial => [typeof initial === "function" ? initial() : initial, () => {}],
@@ -72,6 +73,7 @@ const mod = load("context/UserGamesContext.tsx", {
     "react": react,
     "react/jsx-runtime": jsxRuntime,
     "react-native": {AppState: {addEventListener: () => ({remove: () => {}})}},
+    "@/context/settings": {isCloudSourceAvailable: () => true},
     "@/context/auth": {useAuth: () => ({phase: "ready", session: {user: {id: "user-1"}}})},
     "@/context/localMode": {useLocalMode: () => ({activeSource: "cloud", document: null, storageError: null, requestMirrorRefresh: () => {}})},
     "@/services/localData": {
@@ -175,4 +177,53 @@ test("delete throws when not exactly one row is deleted", async context => {
     await assert.rejects(library.deleteGame("row-1"), /Game not deleted/);
     reset(() => ({data: null, error: new Error("db down")}));
     await assert.rejects(library.deleteGame("row-1"), /db down/);
+});
+
+test("Group memberships use ordered account pages, without fetching full games or continuing after abort", async () => {
+    const pages = [];
+    const links = Array.from({length: 1001}, (_, i) => ({id: i + 1, game_id: "g" + i, group_id: "group" + i % 40}));
+    const {listMemberships} = load("services/groupsApi.ts", {"./supabase": {supabase: {
+        from(table) {
+            assert.equal(table, "game_groups");
+            let cursor = 0;
+            return {
+                select(fields) { assert.equal(fields, "*"); return this; },
+                eq(field, id) { assert.deepEqual([field, id], ["user_id", "owner"]); return this; },
+                order(field) { assert.equal(field, "id"); return this; },
+                limit(size) { assert.equal(size, 500); return this; },
+                gt(field, value) { assert.equal(field, "id"); cursor = value; return this; },
+                async abortSignal(signal) {
+                    signal.throwIfAborted();
+                    pages.push(cursor);
+                    return {data: links.slice(cursor, cursor + 500)};
+                },
+            };
+        },
+    }}});
+    const controller = new AbortController();
+    assert.deepEqual(await listMemberships("owner", controller.signal), links);
+    assert.deepEqual(pages, [0, 500, 1000]);
+    const pending = listMemberships("owner", controller.signal);
+    controller.abort();
+    await assert.rejects(pending, {name: "AbortError"});
+    assert.deepEqual(pages, [0, 500, 1000, 0]);
+});
+
+test("Catalog requests preserve special characters and pass through cancellation", async context => {
+    const catalog = load("services/gamesApi.ts", {"@/constants/env": {RAWG_API_KEY: "test"}});
+    const controller = new AbortController();
+    const urls = [];
+    context.mock.method(globalThis, "fetch", async (url, options) => {
+        assert.equal(options.signal, controller.signal);
+        if (urls.length === 4) return new Response(null, {status: 503});
+        urls.push(new URL(url));
+        return Response.json({results: []});
+    });
+    await catalog.searchGames(" A & B #2 ", 1, controller.signal);
+    await catalog.getGameDetails("42", controller.signal);
+    await catalog.getGameScreenshots("42", controller.signal);
+    await catalog.getGameSeries("42", controller.signal);
+    await assert.rejects(catalog.searchGames("retry", 1, controller.signal), /catalogSearch/);
+    assert.equal(urls.length, 4);
+    assert.equal(urls[0].searchParams.get("search"), "A & B #2");
 });

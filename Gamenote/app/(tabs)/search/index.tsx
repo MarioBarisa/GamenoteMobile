@@ -6,7 +6,7 @@ import {useCallback, useEffect, useMemo, useState} from "react";
 import {useFocusEffect} from "expo-router/react-navigation";
 import {Image} from "expo-image";
 import {StyleSheet, TouchableOpacity, Alert, View, Text, Pressable, Linking} from "react-native";
-import { Stack, useRouter } from "expo-router";
+import { Stack, useIsFocused, useRouter } from "expo-router";
 import { useTheme } from "@/context/theme";
 import { useSettings } from "@/context/settings";
 import { colors } from "@/constants/theme";
@@ -20,9 +20,9 @@ import {searchGames} from "@/services/gamesApi";
 
 // noinspection JSUnusedGlobalSymbols
 export default function SearchIndex() {
+  const focused = useIsFocused();
   const [search, setSearch] = useState("");
   const [userGamenotesOnly, setUserGamenotesOnly] = useState(true);
-  const [sort] = useState(false);
   const [catalog, setCatalog] = useState<{key: string; results: any[]; failed: boolean} | null>(null);
   const {games, deleteGame, refresh} = useUserGames();
 
@@ -39,37 +39,30 @@ export default function SearchIndex() {
   // Prisili moje igre kad odjavljen
   const showMyGamesOnly = !loggedIn && !local ? true : userGamenotesOnly;
 
+  const sortedGames = useMemo(() => {
+    if (!showMyGamesOnly) return [];
+    return [...games].sort((a, b) => (b.play_time ?? 0) - (a.play_time ?? 0));
+  }, [games, showMyGamesOnly]);
+
   const filteredGames = useMemo(() => {
-    let results = [...games];
+    const query = search.trim().toLowerCase();
+    if (!query) return sortedGames;
+    return sortedGames.filter(game => game.title.toLowerCase().includes(query));
+  }, [sortedGames, search]);
 
-    if (search) {
-      results = results.filter((game) =>
-        game.title.toLowerCase().includes(search.toLowerCase()),
-      );
-    }
-    results.sort((a, b) => {
-      if (sort) {
-        return (b.rating || 0) - (a.rating || 0);
-      } else {
-        return (b.play_time || 0) - (a.play_time || 0);
-      }
-    });
-
-    return results;
-  }, [games, search, sort]);
-
-  const catalogKey = search && !showMyGamesOnly && !missingCredentials ? `${activeSource}:${search}` : null;
+  const catalogKey = search.trim() && !showMyGamesOnly && !missingCredentials ? `${activeSource}:${search}` : null;
   const visibleCatalog = catalog?.key === catalogKey ? catalog : null;
+  const hasResults = visibleCatalog?.failed === false;
   const visibleRawgResults = visibleCatalog?.results ?? [];
   const visibleIsSearching = catalogKey !== null && visibleCatalog === null;
 
   useEffect(() => {
-    if (!catalogKey) return;
+    if (!focused || !catalogKey || hasResults) return;
 
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const data = local ? await searchIgdbGames(search, controller.signal) : await searchGames(search);
+        const data = local ? await searchIgdbGames(search, controller.signal) : await searchGames(search, 1, controller.signal);
         if (!controller.signal.aborted) setCatalog({key: catalogKey, results: data.results ?? [], failed: false});
       } catch {
         if (!controller.signal.aborted) setCatalog({key: catalogKey, results: [], failed: true});
@@ -77,7 +70,7 @@ export default function SearchIndex() {
     }, 400);
 
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [catalogKey, search, local]);
+  }, [focused, catalogKey, search, local, hasResults]);
 
   const {t: tr} = useTranslation();
 
@@ -92,7 +85,7 @@ export default function SearchIndex() {
   const { theme } = useTheme();
   const t = colors[theme];
   const {compactCards} = useSettings();
-  const libraryIds = useMemo(() => new Set(games.map(game => game.game_id)), [games]);
+  const libraryIds = useMemo(() => showMyGamesOnly ? null : new Set(games.map(game => String(game.game_id))), [games, showMyGamesOnly]);
 
   return (
     <>
@@ -131,7 +124,7 @@ export default function SearchIndex() {
         }}
       />
       {showMyGamesOnly ? (
-        <GameLibraryList compact={compactCards} games={filteredGames} onDelete={onDelete}/>
+        <GameLibraryList tab="search" compact={compactCards} games={filteredGames} onDelete={onDelete}/>
       ) : (
         <ScreenFlatList
           backgroundColor={t.background}
@@ -192,7 +185,7 @@ export default function SearchIndex() {
             </>
           )}
           renderItem={({item: rawg}) => {
-            const inLibrary = libraryIds.has(String(rawg.id));
+            const inLibrary = libraryIds?.has(String(rawg.id));
             const score = local ? rawg.igdb_rating : rawg.metacritic;
             return (
               <Pressable

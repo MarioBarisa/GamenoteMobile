@@ -1,0 +1,475 @@
+{
+  "games": [
+    {
+      "db_id": "00000000-0000-0000-0000-000000000011",
+      "title": "Old Hollow",
+      "game_id": "123",
+      "created_at": "2025-01-01T00:00:00.000Z",
+      "start_date": "2025-10-10 00:00:00",
+      "end_date": "2026-02-02 00:00:00",
+      "status": "completed",
+      "genre": "Role-playing (RPG)",
+      "platform": "PS5",
+      "rating": 5,
+      "metacriticScore": null,
+      "releaseDate": "2002-04-20",
+      "catalog_id": null,
+      "progress_mode": null,
+      "progress_value": null,
+      "progress_total": null,
+      "play_time": 30,
+      "image_url": null,
+      "background_image": null
+    },
+    {
+      "db_id": "00000000-0000-0000-0000-000000000012",
+      "title": "Old Hollow PC",
+      "game_id": "123",
+      "created_at": "2026-01-01T00:00:00.000Z",
+      "start_date": "2026-02-02 00:00:00",
+      "end_date": null,
+      "status": "playing",
+      "genre": "RPG; Action; RPG",
+      "platform": "steam",
+      "rating": 4,
+      "metacriticScore": null,
+      "releaseDate": null,
+      "catalog_id": null,
+      "progress_mode": null,
+      "progress_value": null,
+      "progress_total": null,
+      "play_time": 180,
+      "image_url": null,
+      "background_image": null
+    },
+    {
+      "db_id": "00000000-0000-0000-0000-000000000013",
+      "title": "Gem",
+      "game_id": "234",
+      "created_at": "2026-06-01T00:00:00.000Z",
+      "start_date": "2026-08-03 00:00:00",
+      "end_date": "2026-08-03 00:00:00",
+      "status": "completed",
+      "genre": "Action, role playing",
+      "platform": "PC (Microsoft Windows)",
+      "rating": 5,
+      "metacriticScore": 74,
+      "releaseDate": null,
+      "catalog_id": null,
+      "progress_mode": "achievements_steam",
+      "progress_value": 100,
+      "progress_total": 100,
+      "play_time": null,
+      "image_url": null,
+      "background_image": null
+    },
+    {
+      "db_id": "00000000-0000-0000-0000-000000000014",
+      "title": "Expedition",
+      "game_id": null,
+      "created_at": "2026-10-01T00:00:00.000Z",
+      "start_date": "2026-10-01 00:00:00",
+      "end_date": "2026-12-14 23:59:59",
+      "status": "completed",
+      "genre": "Puzzle",
+      "platform": "Switch",
+      "rating": 5,
+      "metacriticScore": null,
+      "releaseDate": null,
+      "catalog_id": null,
+      "progress_mode": null,
+      "progress_value": null,
+      "progress_total": null,
+      "play_time": 65,
+      "image_url": null,
+      "background_image": null
+    },
+    {
+      "db_id": "00000000-0000-0000-0000-000000000015",
+      "title": "Date reversed",
+      "game_id": null,
+      "created_at": "2026-12-03T00:00:00.000Z",
+      "start_date": "2026-12-03 00:00:00",
+      "end_date": "2026-12-01 00:00:00",
+      "status": "completed",
+      "genre": null,
+      "platform": "Nintendo Switch",
+      "rating": null,
+      "metacriticScore": null,
+      "releaseDate": null,
+      "catalog_id": null,
+      "progress_mode": null,
+      "progress_value": null,
+      "progress_total": null,
+      "play_time": null,
+      "image_url": null,
+      "background_image": null
+    },
+    {
+      "db_id": "00000000-0000-0000-0000-000000000016",
+      "title": "Undated import",
+      "game_id": null,
+      "created_at": "2026-12-14T22:59:59.000Z",
+      "start_date": null,
+      "end_date": null,
+      "status": "backlog",
+      "genre": null,
+      "platform": "PC",
+      "rating": 5,
+      "metacriticScore": null,
+      "releaseDate": null,
+      "catalog_id": null,
+      "progress_mode": "achievements_steam",
+      "progress_value": 999,
+      "progress_total": 1000,
+      "play_time": 1000,
+      "image_url": null,
+      "background_image": null
+    },
+    {
+      "db_id": "00000000-0000-0000-0000-000000000017",
+      "title": "After cutoff",
+      "game_id": null,
+      "created_at": "2026-12-14T23:00:00.000Z",
+      "start_date": "2026-12-15 00:00:00",
+      "end_date": "2026-12-15 00:00:00",
+      "status": "completed",
+      "genre": null,
+      "platform": "PC",
+      "rating": 5,
+      "metacriticScore": null,
+      "releaseDate": null,
+      "catalog_id": null,
+      "progress_mode": "achievements_steam",
+      "progress_value": 999,
+      "progress_total": 1000,
+      "play_time": 1000,
+      "image_url": null,
+      "background_image": null
+    },
+    {
+      "db_id": "00000000-0000-0000-0000-000000000018",
+      "title": "Not finished",
+      "game_id": null,
+      "created_at": "2025-01-01T00:00:00.000Z",
+      "start_date": "2026-11-05 00:00:00",
+      "end_date": "2026-11-06 00:00:00",
+      "status": "playing",
+      "genre": null,
+      "platform": "PC",
+      "rating": null,
+      "metacriticScore": null,
+      "releaseDate": null,
+      "catalog_id": null,
+      "progress_mode": null,
+      "progress_value": null,
+      "progress_total": null,
+      "play_time": null,
+      "image_url": null,
+      "background_image": null
+    },
+    {
+      "db_id": "00000000-0000-0000-0000-000000000021",
+      "title": "Last year champion",
+      "game_id": null,
+      "created_at": "2025-10-01T00:00:00.000Z",
+      "start_date": "2025-10-02 00:00:00",
+      "end_date": "2025-11-02 00:00:00",
+      "status": "completed",
+      "genre": "RPG",
+      "platform": "PC",
+      "rating": 5,
+      "metacriticScore": null,
+      "releaseDate": null,
+      "catalog_id": null,
+      "progress_mode": "achievements_steam",
+      "progress_value": 999,
+      "progress_total": 1000,
+      "play_time": 1000,
+      "image_url": null,
+      "background_image": null
+    }
+  ],
+  "expected": {
+    "year": 2026,
+    "first": {
+      "id": "00000000-0000-0000-0000-000000000012",
+      "date": "2026-02-02",
+      "kind": "started",
+      "image": null,
+      "title": "Old Hollow PC"
+    },
+    "finale": {
+      "id": "00000000-0000-0000-0000-000000000014",
+      "date": "2026-12-14",
+      "hours": 65,
+      "image": null,
+      "title": "Expedition",
+      "platform": "Switch"
+    },
+    "genres": [
+      {
+        "name": "RPG",
+        "count": 3,
+        "hours": 210
+      },
+      {
+        "name": "Action",
+        "count": 2,
+        "hours": 180
+      },
+      {
+        "name": "Puzzle",
+        "count": 1,
+        "hours": 65
+      }
+    ],
+    "months": [
+      {
+        "month": 1,
+        "active": 0,
+        "started": 0,
+        "finished": 0
+      },
+      {
+        "month": 2,
+        "active": 2,
+        "started": 1,
+        "finished": 1
+      },
+      {
+        "month": 3,
+        "active": 0,
+        "started": 0,
+        "finished": 0
+      },
+      {
+        "month": 4,
+        "active": 0,
+        "started": 0,
+        "finished": 0
+      },
+      {
+        "month": 5,
+        "active": 0,
+        "started": 0,
+        "finished": 0
+      },
+      {
+        "month": 6,
+        "active": 0,
+        "started": 0,
+        "finished": 0
+      },
+      {
+        "month": 7,
+        "active": 0,
+        "started": 0,
+        "finished": 0
+      },
+      {
+        "month": 8,
+        "active": 1,
+        "started": 1,
+        "finished": 1
+      },
+      {
+        "month": 9,
+        "active": 0,
+        "started": 0,
+        "finished": 0
+      },
+      {
+        "month": 10,
+        "active": 1,
+        "started": 1,
+        "finished": 0
+      },
+      {
+        "month": 11,
+        "active": 1,
+        "started": 1,
+        "finished": 0
+      },
+      {
+        "month": 12,
+        "active": 2,
+        "started": 1,
+        "finished": 1
+      }
+    ],
+    "totals": {
+      "added": 5,
+      "games": 7,
+      "hours": 275,
+      "started": 5,
+      "finished": 3,
+      "finishedStarted": 2
+    },
+    "opensAt": "2026-12-14T15:00:00-08:00",
+    "version": 1,
+    "topMonth": 2,
+    "available": true,
+    "expiresAt": "2027-01-01T15:00:00-08:00",
+    "favorites": [
+      {
+        "id": "00000000-0000-0000-0000-000000000013",
+        "date": "2026-08-03",
+        "hours": null,
+        "image": null,
+        "title": "Gem",
+        "rating": 5,
+        "platform": "PC (Microsoft Windows)",
+        "achievements": 100,
+        "achievementKind": "achievements_steam"
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000012",
+        "date": "2026-02-02",
+        "hours": 180,
+        "image": null,
+        "title": "Old Hollow PC",
+        "rating": 4,
+        "platform": "steam",
+        "achievements": null,
+        "achievementKind": null
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000014",
+        "date": "2026-12-14",
+        "hours": 65,
+        "image": null,
+        "title": "Expedition",
+        "rating": 5,
+        "platform": "Switch",
+        "achievements": null,
+        "achievementKind": null
+      }
+    ],
+    "platforms": [
+      {
+        "name": "PC",
+        "count": 3,
+        "hours": 180
+      },
+      {
+        "name": "Nintendo Switch",
+        "count": 2,
+        "hours": 65
+      },
+      {
+        "name": "PlayStation 5",
+        "count": 1,
+        "hours": 30
+      }
+    ],
+    "surprises": [
+      {
+        "id": "00000000-0000-0000-0000-000000000011",
+        "date": "2026-02-02",
+        "kind": "oldSave",
+        "apiId": "123",
+        "image": null,
+        "title": "Old Hollow",
+        "value": 115,
+        "detail": null,
+        "catalogId": null
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000013",
+        "date": "2026-08-03",
+        "kind": "gem",
+        "apiId": "234",
+        "image": null,
+        "title": "Gem",
+        "value": 74,
+        "detail": null,
+        "catalogId": null
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000014",
+        "date": "2026-12-14",
+        "kind": "journey",
+        "apiId": null,
+        "image": null,
+        "title": "Expedition",
+        "value": 74,
+        "detail": null,
+        "catalogId": null
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000013",
+        "date": "2026-08-03",
+        "kind": "quick",
+        "apiId": "234",
+        "image": null,
+        "title": "Gem",
+        "value": null,
+        "detail": null,
+        "catalogId": null
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000011",
+        "date": "2002-04-20",
+        "kind": "oldest",
+        "apiId": "123",
+        "image": null,
+        "title": "Old Hollow",
+        "value": null,
+        "detail": null,
+        "catalogId": null
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000011",
+        "date": "2026-02-02",
+        "kind": "devices",
+        "apiId": "123",
+        "image": null,
+        "title": "Old Hollow",
+        "value": null,
+        "detail": "PlayStation 5 · PC",
+        "catalogId": null
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000013",
+        "date": "2026-08-03",
+        "kind": "unlocked",
+        "apiId": "234",
+        "image": null,
+        "title": "Gem",
+        "value": 100,
+        "detail": "achievements_steam",
+        "catalogId": null
+      },
+      {
+        "id": "00000000-0000-0000-0000-000000000012",
+        "date": "2026-02-02",
+        "kind": "hours",
+        "apiId": "123",
+        "image": null,
+        "title": "Old Hollow PC",
+        "value": 180,
+        "detail": null,
+        "catalogId": null
+      }
+    ],
+    "rangeStart": "2026-01-01",
+    "tasteShift": null,
+    "tasteProfile": {
+      "blend": {
+        "count": 2,
+        "first": "Action",
+        "second": "RPG"
+      },
+      "genreCount": 3
+    },
+    "firstFinished": {
+      "id": "00000000-0000-0000-0000-000000000011",
+      "date": "2026-02-02",
+      "image": null,
+      "title": "Old Hollow",
+      "platform": "PS5"
+    },
+    "rangeEndExclusive": "2026-12-15"
+  }
+}

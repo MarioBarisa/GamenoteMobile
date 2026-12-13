@@ -21,13 +21,20 @@ type Entry = {
 const cache = new Map<string, Entry>();
 const listeners = new Map<string, Set<() => void>>();
 let channelSequence = 0;
+let paused: {userId: string; snapshot: Snapshot} | undefined;
+
+export function clearPausedLibrary() {
+    paused = undefined;
+}
 
 function getEntry(userId: string): Entry {
     const cached = cache.get(userId);
     if (cached) return cached;
-    const games: Game[] = [];
+    const preview = paused?.userId === userId ? paused.snapshot : undefined;
+    paused = undefined;
+    const games: Game[] = preview?.games ?? [];
     const entry: Entry = {
-        games, snapshot: {games, isLoading: true, error: null, hasLoaded: false}, fetchedAt: null, connected: false,
+        games, snapshot: preview ?? {games, isLoading: true, error: null, hasLoaded: false}, fetchedAt: null, connected: false,
         controller: new AbortController(), outdated: false, optimistic: new Set(),
         writes: Promise.resolve(), changes: new Map(), deletedDuringRead: new Set(),
     };
@@ -36,7 +43,7 @@ function getEntry(userId: string): Entry {
 }
 
 export function getGamesSnapshot(userId: string) {
-    return cache.get(userId)?.snapshot;
+    return cache.get(userId)?.snapshot ?? (paused?.userId === userId ? paused.snapshot : undefined);
 }
 
 export function onGamesChanged(userId: string, listener: () => void) {
@@ -66,6 +73,16 @@ export function getFreshGames(userId: string, {maxAge = 300_000, requireRealtime
     return !requireRealtime || entry.connected ? entry.snapshot.games : null;
 }
 
+export function isLoadingGames(userId: string) {
+    return Boolean(cache.get(userId)?.pending);
+}
+
+export function getMirrorGames(userId: string) {
+    const entry = cache.get(userId);
+    if (!entry || entry.pending || entry.optimistic.size || entry.snapshot.error || !entry.snapshot.hasLoaded) return null;
+    return getFreshGames(userId, {maxAge: 5000});
+}
+
 export function needsForegroundRefresh(userId: string) {
     const entry = cache.get(userId);
     return Boolean(entry && !entry.pending && (entry.fetchedAt === null ||
@@ -88,6 +105,7 @@ export function loadGames(database: typeof supabase, userId: string, {force = fa
                 entry.outdated = false;
                 entry.deletedDuringRead.clear();
                 try {
+                    const startedBeforeRealtime = !entry.connected;
                     const games = await fetchUserRows(database, userId, signal);
                     if (signal.aborted) return false;
                     if (games.some(game => game.db_id && entry.deletedDuringRead.has(game.db_id))) {
@@ -97,12 +115,16 @@ export function loadGames(database: typeof supabase, userId: string, {force = fa
                     if (entry.outdated) continue;
 
                     const previous = new Map(entry.games.map(game => [game.db_id, game]));
-                    entry.games = games.map(game => {
+                    const next = games.map(game => {
                         const old = previous.get(game.db_id);
                         return old && sameGame(old, game) ? old : game;
                     });
-                    entry.fetchedAt = Date.now();
+                    if (next.length !== entry.games.length || next.some((game, i) => game !== entry.games[i])) entry.games = next;
+                    // Pokrij promjene tijekom spajanja na Realtime.
+                    const recheck = startedBeforeRealtime && entry.connected;
+                    entry.fetchedAt = recheck ? null : Date.now();
                     publish(userId, entry, {isLoading: false, error: null, hasLoaded: true});
+                    if (recheck) continue;
                     return true;
                 } catch (error) {
                     if (signal.aborted) return false;
@@ -197,12 +219,7 @@ export function subscribeToGames(database: typeof supabase, userId: string, refr
         });
     });
 
-    let started = false;
-    const timer = setTimeout(() => {
-        started = true;
-        refresh(false);
-    }, 600);
-
+    let firstConnection = true;
     channel.subscribe(status => {
         if (entry.controller.signal.aborted) return;
         if (status !== 'SUBSCRIBED') {
@@ -211,19 +228,21 @@ export function subscribeToGames(database: typeof supabase, userId: string, refr
         }
         if (entry.connected) return;
         entry.connected = true;
-        clearTimeout(timer);
-        const revalidate = started || entry.pending !== undefined || entry.snapshot.hasLoaded;
-        started = true;
-        if (revalidate) invalidate();
-        else refresh(false);
+        if (!firstConnection || !entry.pending) invalidate();
+        firstConnection = false;
     });
 
-    return () => {
+    if (!entry.connected && !entry.pending) refresh(entry.snapshot.hasLoaded);
+
+    return (pause = false) => {
         if (entry.controller.signal.aborted) return;
-        clearTimeout(timer);
         entry.controller.abort();
         if (cache.get(userId) === entry) {
             cache.delete(userId);
+            // Sačuvaj samo potvrđene igre istog korisnika.
+            if (pause && entry.snapshot.hasLoaded) {
+                paused = {userId, snapshot: {games: entry.games, hasLoaded: true, isLoading: false, error: null}};
+            }
             notify(userId);
         }
         void database.removeChannel(channel);

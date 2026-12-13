@@ -4,18 +4,18 @@ import * as SplashScreen from "expo-splash-screen";
 import {Stack} from "expo-router";
 import {useTranslation} from "react-i18next";
 import {UserGamesProvider} from "@/context/UserGamesContext";
-import {preloadFoilTextures} from "@/services/foilTextures";
+import {RecapProvider} from "@/context/recap";
 import {GroupsProvider} from "@/context/GroupsContext";
 import {ThemeProvider, useTheme} from "@/context/theme";
 import {LocalModeProvider, useLocalMode} from "@/context/localMode";
-import {SettingsProvider, useSettings} from "@/context/settings";
+import {SettingsProvider} from "@/context/settings";
 import {TCGMotionProvider} from "@/context/TCGMotion";
 import {AuthProvider, useAuth} from "@/context/auth";
 import {useNavigationTheme} from "@/constants/navigationTheme";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import "@/utils/i18n";
 
-SplashScreen.preventAutoHideAsync();
+void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export const unstable_settings = {anchor: "index"};
 
@@ -30,41 +30,23 @@ const fixedSheet = {
 
 function AppContent() {
     const {phase, loggedIn} = useAuth();
-    const {localModeEnabled, activeSource} = useLocalMode();
-    const isLoading = phase === "starting";
-    const canShowTabs = phase === "ready" || phase === "guest";
+    const {localModeEnabled, activeSource, switchingToCloud, changingSource} = useLocalMode();
+    // Zadrži lokalni prikaz tijekom provjere sesije.
+    const showLocal = switchingToCloud && activeSource === "local" && phase === "starting";
+    const isLoading = phase === "starting" && !showLocal;
+    const canShowTabs = phase === "ready" || phase === "guest" || showLocal;
+    const canEdit = canShowTabs && !switchingToCloud && !changingSource;
     const navTheme = useNavigationTheme();
     const {t} = useTranslation();
     const {themeColors} = useTheme();
     const tc = themeColors;
-    const {tcgMode, tcgSettingsLoaded} = useSettings();
-    const splash = useRef({deadline: 0, hidden: false});
+    const splashHidden = useRef(false);
 
     useEffect(() => {
-        const preload = tcgMode && tcgSettingsLoaded ? preloadFoilTextures() : undefined;
-        const startup = splash.current;
-        if (isLoading || startup.hidden) return;
-
-        function hideSplash() {
-            if (startup.hidden) return;
-            startup.hidden = true;
-            void SplashScreen.hideAsync().catch(() => {});
-        }
-
-        if (tcgSettingsLoaded && !preload) {
-            hideSplash();
-            return;
-        }
-
-        startup.deadline ||= Date.now() + 400;
-        const timer = setTimeout(hideSplash, Math.max(0, startup.deadline - Date.now()));
-        let active = true;
-        void preload?.then(() => { if (active) hideSplash(); });
-        return () => {
-            active = false;
-            clearTimeout(timer);
-        };
-    }, [isLoading, tcgMode, tcgSettingsLoaded]);
+        if (isLoading || splashHidden.current) return;
+        splashHidden.current = true;
+        void SplashScreen.hideAsync().catch(() => {});
+    }, [isLoading]);
 
     if (isLoading) {
         return (
@@ -86,6 +68,9 @@ function AppContent() {
                                       animation: localModeEnabled ? "fade" : "default",
                                       animationDuration: localModeEnabled ? 180 : undefined,
                                   }}/>
+                </Stack.Protected>
+                <Stack.Protected guard={canEdit}>
+                    <Stack.Screen name="(modals)/recap" options={{presentation: "modal", headerShown: false}}/>
                     <Stack.Screen
                         name="(modals)/modalEditGroups"
                         options={{
@@ -119,7 +104,7 @@ function AppContent() {
                                       headerBackButtonDisplayMode: "minimal",
                                   }}/>
                 </Stack.Protected>
-                <Stack.Protected guard={canShowTabs && activeSource === "cloud"}>
+                <Stack.Protected guard={canEdit && activeSource === "cloud"}>
                     <Stack.Screen
                         name="(modals)/registerModal"
                         options={{
@@ -136,13 +121,13 @@ function AppContent() {
                         }}
                     />
                 </Stack.Protected>
-                <Stack.Protected guard={canShowTabs && localModeEnabled}>
+                <Stack.Protected guard={canEdit && localModeEnabled}>
                     <Stack.Screen name="settings/local-mode"
                                   options={{headerShown: true, title: t("screens.localMode.title"), headerBackButtonDisplayMode: "minimal"}}/>
                     <Stack.Screen name="(modals)/localModeOnboarding"
                                   options={{...fixedSheet, title: t("onboarding.localMode.title")}}/>
                 </Stack.Protected>
-                <Stack.Protected guard={loggedIn && activeSource === "cloud"}>
+                <Stack.Protected guard={canEdit && loggedIn && activeSource === "cloud"}>
                     <Stack.Screen
                         name="(modals)/manageAccountModal"
                         options={{
@@ -172,7 +157,7 @@ function RootNavigator() {
             <AuthProvider>
                 <LocalModeProvider>
                     <UserGamesProvider>
-                        <AppContent/>
+                        <RecapProvider><AppContent/></RecapProvider>
                     </UserGamesProvider>
                 </LocalModeProvider>
             </AuthProvider>

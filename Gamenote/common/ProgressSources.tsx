@@ -9,12 +9,20 @@ export const PROGRESS_MODES = [
   { key: 'pokedex',                 label: 'Pokédex',            kind: 'ratio',   requiresTotal: true,  defaultUnit: 'caught',   badgeSource: 'nintendo' },
 ] as const;
 
-export type ProgressModeKey = typeof PROGRESS_MODES[number]['key'];
+type StandardMode = typeof PROGRESS_MODES[number]['key'];
+export type LocalTracker = {key: `local_${string}`; label: string; color?: string};
+export type ProgressModeKey = StandardMode | LocalTracker['key'];
+
+export function validTrackerProgress(value?: number, total?: number) {
+  return value !== undefined && total !== undefined && Number.isSafeInteger(value) && Number.isSafeInteger(total)
+    && value >= 0 && total > 0 && value <= total;
+}
+
 export type ProgressModeKind = typeof PROGRESS_MODES[number]['kind'];
 
 export const PROGRESS_MODE_MAP = Object.fromEntries(
   PROGRESS_MODES.map(m => [m.key, m])
-) as Record<ProgressModeKey, typeof PROGRESS_MODES[number]>;
+) as Record<StandardMode, typeof PROGRESS_MODES[number]>;
 
 export function progressLabel(  //HELPER FUNKCIJA ZA PROGRESS
   mode_key?: string,
@@ -22,7 +30,10 @@ export function progressLabel(  //HELPER FUNKCIJA ZA PROGRESS
   total?: number
 ): string | null {
   if (!mode_key) return null;
-  const mode = PROGRESS_MODE_MAP[mode_key as ProgressModeKey];
+  if (mode_key.startsWith('local_') && validTrackerProgress(value, total)) {
+    return `${value}/${total} ( ${achievementPercent(value, total)}% )`;
+  }
+  const mode = PROGRESS_MODE_MAP[mode_key as StandardMode];
   if (!mode) return null;
   switch (mode.kind) {
     case 'count':   return value != null && total != null ? `${value}/${total} ( ${Math.round((value / total) * 100)}% )` : `${value ?? 0} ${mode.defaultUnit}`;
@@ -36,8 +47,8 @@ export function progressLabel(  //HELPER FUNKCIJA ZA PROGRESS
   }
 }
 
-export function isProgressModeKey(key: string): key is ProgressModeKey {
-  return key in PROGRESS_MODE_MAP;
+export function isProgressModeKey(key: string): key is StandardMode {
+  return Object.hasOwn(PROGRESS_MODE_MAP, key);
 }
 
 // Platforma -> zadani tip napretka

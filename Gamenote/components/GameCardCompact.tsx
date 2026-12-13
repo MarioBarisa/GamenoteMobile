@@ -1,10 +1,11 @@
+import {useLocalPoster} from "@/hooks/useLocalScreenshots";
 import {useGamePresentation} from "@/context/localMode";
 import {Image} from "expo-image";
 import {Alert, StyleSheet, View, Text, Pressable} from 'react-native'
 import { colors } from '@/constants/theme'
 import { useTheme } from '@/context/theme'
-import {Ionicons} from "@expo/vector-icons";
-import {useRouter, useSegments} from "expo-router";
+import {SymbolView} from "expo-symbols";
+import {router} from "expo-router";
 import {Game} from "@/common/Game"
 import {STATUS_CONFIG} from "@/common/StatusCommons";
 import {achievementPercent, progressColor} from "@/common/ProgressSources";
@@ -18,17 +19,15 @@ import {useTCGFoil} from "@/hooks/useTCGFoil";
 
 interface Props {
   game: Game
+  tab: "home" | "favorites" | "search"
   width: number
   onDelete?: (gameId: string) => void | Promise<void>
 }
 
-export default memo(function GameCardCompact({ game, width, onDelete }: Props) {
+export default memo(function GameCardCompact({ game, tab, width, onDelete }: Props) {
   const {t: tr} = useTranslation();
   const { theme } = useTheme()
   const t = colors[theme]
-  const router = useRouter();
-  const segments = useSegments();
-  const tab = segments[1] as 'home' | 'favorites' | 'search'; // GDJE SE MOŽE KORISTIT?
   const cardRef = useRef<ViewInstance>(null);
   const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
   const [menuVisible, setMenuVisible] = useState(false);
@@ -74,13 +73,13 @@ export default memo(function GameCardCompact({ game, width, onDelete }: Props) {
     })
   }
 
-  const {isLocal, imageUrl, platformStyle} = useGamePresentation();
+  const {isLocal, imageUrl, platformStyle, trackers} = useGamePresentation();
   const platform = platformStyle(game.platform);
-  const imageUri = imageUrl(game.image_url) || imageUrl(game.background_image);
+  const imageUri = useLocalPoster(isLocal ? game : null) || imageUrl(game.image_url) || imageUrl(game.background_image);
 
   const pct = achievementPercent(game.progress_value, game.progress_total);
   const foilVariant = useTCGFoil(game.rating, pct);
-  const prColor = progressColor(game.progress_value, game.progress_total);
+  const prColor = trackers?.find(item => item.key === game.progress_mode)?.color ?? progressColor(game.progress_value, game.progress_total);
   // ima pravi progres iznad nule
   const hasProgress = typeof game.progress_value === 'number' && typeof game.progress_total === 'number' && game.progress_total > 0 && game.progress_value > 0;
 
@@ -93,7 +92,8 @@ export default memo(function GameCardCompact({ game, width, onDelete }: Props) {
             ]}>
               <View style={styles.imageContainer}>
                 {imageUri ? (
-                  <Image source={{ uri: imageUri }} style={styles.image} contentFit="cover" cachePolicy={isLocal ? "memory" : "memory-disk"} transition={{duration: 200, effect: "cross-dissolve"}} />
+                  <Image source={{ uri: imageUri }}
+                  recyclingKey={imageUri} style={styles.image} contentFit="cover" cachePolicy={isLocal ? "memory" : "memory-disk"} transition={{duration: 200, effect: "cross-dissolve"}} />
                 ) : (
                   <View style={[styles.imagePlaceholder, { backgroundColor: t.background }]}>
                     <Text style={{ color: t.secondaryText, fontSize: 12 }}>{tr('common.noImage')}</Text>
@@ -119,11 +119,11 @@ export default memo(function GameCardCompact({ game, width, onDelete }: Props) {
                   {typeof game.rating === 'number' ? (
                     <View style={styles.ratingRow}>
                       {[1,2,3,4,5].map(star => (
-                        <Ionicons
+                        <SymbolView
                           key={star}
-                          name={star <= game.rating! ? 'star' : 'star-outline'}
+                          name={star <= game.rating! ? 'star.fill' : 'star'}
                           size={12}
-                          color={star<=game.rating! ? '#FF9F0A' : t.secondaryText}
+                          tintColor={star<=game.rating! ? '#FF9F0A' : t.secondaryText}
                           style={{marginRight: 2}}/>
                       ))}
                     </View>
@@ -178,15 +178,15 @@ export default memo(function GameCardCompact({ game, width, onDelete }: Props) {
               {foilVariant && <TCGFoilOverlay variant={foilVariant} surface="card" />}
             </View>
       </Pressable>
-      <GameContextMenu
-          game={game}
+      {menuAnchor && <GameContextMenu
+          imageUri={imageUri}
           anchor={menuAnchor}
           visible={menuVisible}
           onClose={() => setMenuVisible(false)}
           onDismiss={() => setMenuAnchor(null)}
           onEdit={handleEdit}
           onDelete={handleDelete}
-      />
+      />}
       </>
   )
 });

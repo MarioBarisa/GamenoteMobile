@@ -28,7 +28,7 @@ const FILTER_ITEMS: { key: FilterKey; icon: string; label: string; color: string
 export default function FavoritesScreen() {
     const {t: tr} = useTranslation();
     const [sortBy, setSortBy] = useState<'rating' | 'playtime'>('rating');
-    const [platformFilter, setPlatformFilter] = useState<string | null>(null);
+    const [selectedPlatform, setPlatformFilter] = useState<string | null>(null);
     const [statusFilter, setStatusFilter] = useState<FilterKey | null>(null);
 
     const {themeColors: t} = useTheme();
@@ -53,6 +53,7 @@ export default function FavoritesScreen() {
         [games]
     );
 
+    const platformFilter = selectedPlatform && platforms.includes(selectedPlatform) ? selectedPlatform : null;
     const filteredGames = useMemo(() => {
         let results = [...games];
         if (platformFilter) {
@@ -117,7 +118,7 @@ export default function FavoritesScreen() {
                     )
                 }}
             />
-            <GameLibraryList
+            <GameLibraryList tab="favorites"
                 compact={compactCards}
                 games={filteredGames}
                 onDelete={onDelete}

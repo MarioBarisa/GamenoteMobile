@@ -19,6 +19,7 @@ function gridLayout(width: number, compact: boolean) {
 
 type Props = Pick<FlatListProps<Game>, "ListHeaderComponent" | "ListFooterComponent" | "refreshControl"> & {
     games: Game[];
+    tab: "home" | "favorites" | "search";
     compact: boolean;
     onDelete: (id: string) => Promise<void>;
     showSkeleton?: boolean;
@@ -28,7 +29,7 @@ function RowSeparator() {
     return <View style={styles.separator}/>;
 }
 
-export default function GameLibraryList({games, compact, onDelete, showSkeleton, ...props}: Props) {
+export default function GameLibraryList({games, tab, compact, onDelete, showSkeleton, ...props}: Props) {
     const {themeColors} = useTheme();
     const {width: windowWidth} = useWindowDimensions();
     const {left, right} = useSafeAreaInsets();
@@ -77,6 +78,7 @@ export default function GameLibraryList({games, compact, onDelete, showSkeleton,
                     contentInsetAdjustmentBehavior="automatic"
                     initialNumToRender={compact ? 5 : 4}
                     windowSize={7}
+                    maxToRenderPerBatch={compact ? 3 : 4}
                     columnWrapperStyle={columns > 1 ? styles.row : undefined}
                     ItemSeparatorComponent={compact ? RowSeparator : undefined}
                     initialScrollIndex={firstRow || undefined}
@@ -89,8 +91,8 @@ export default function GameLibraryList({games, compact, onDelete, showSkeleton,
                     }}
                     onViewableItemsChanged={trackVisible}
                     renderItem={({item}) => compact
-                        ? <GameCardCompact game={item} width={cardWidth} onDelete={onDelete}/>
-                        : <GameCard game={item} width={cardWidth} onDelete={onDelete}/>}
+                        ? <GameCardCompact game={item} tab={tab} width={cardWidth} onDelete={onDelete}/>
+                        : <GameCard game={item} tab={tab} width={cardWidth} onDelete={onDelete}/>}
                     ListEmptyComponent={showSkeleton ? (
                         compact ? (
                             <View style={[styles.row, styles.skeletons]}>

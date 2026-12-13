@@ -1,3 +1,5 @@
+import {RecapEntry} from "@/components/recap/Entry";
+import {useLocalPoster} from "@/hooks/useLocalScreenshots";
 import {useGamePresentation} from "@/context/localMode";
 import {Image} from "expo-image";
 import {useVerticalBarEdgeIOS} from "expo-status-bar";
@@ -63,7 +65,7 @@ export default function HomeIndex() {
         const jumpBackGame = jumpBackGames.length ? jumpBackGames[gameNumber % jumpBackGames.length] : null;
         return {playtime, finishedGames, gameNumber, jumpBackGame, playingGames};
     }, [games]);
-    const posterUri = jumpBackGame ? imageUrl(jumpBackGame.image_url) : null;
+    const posterUri = useLocalPoster(isLocal ? jumpBackGame : null) ?? imageUrl(jumpBackGame?.image_url);
     const posterAspectRatio = poster && poster.uri === posterUri ? poster.aspectRatio : 3 / 4;
     const posterWidth = Math.min(Math.max(0, cardWidth - ADAPTIVE_CARD_PADDING * 2),
         Math.min(320, height * 0.44) * posterAspectRatio);
@@ -90,13 +92,14 @@ export default function HomeIndex() {
   }
 
     return (
-        <GameLibraryList
+        <GameLibraryList tab="home"
             compact={compactCards}
             games={playingGames}
             onDelete={onDelete}
             showSkeleton={showGhost}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.accent} />}
-            ListHeaderComponent={
+            ListHeaderComponent={<>
+                <RecapEntry home/>
                 <View
                     style={{
                         flexDirection: "row",
@@ -148,7 +151,7 @@ export default function HomeIndex() {
                         </Text>
                     </View>
                 </View>
-            }
+            </>}
             ListFooterComponent={
                 jumpBackGame ? (
                     <View style={[styles.jumpBack, adaptivePoster && styles.adaptiveJumpBack,

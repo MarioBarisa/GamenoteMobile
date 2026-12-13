@@ -1,3 +1,4 @@
+import {useLocalScreenshots} from "@/hooks/useLocalScreenshots";
 import {screenContent} from "@/constants/layout";
 import {ScreenScrollView, ScreenViewport} from "@/components/ScreenViewport";
 import ScreenshotCarousel from "@/components/ScreenshotCarousel";
@@ -65,7 +66,7 @@ export default function GameDetailsScreen() {
     const [showDetails, setShowDetails] = useState<boolean>(false);
     const {game: gameParam} = useLocalSearchParams<{ game: string }>()
     const {games: userGames} = useUserGames();
-    const {isLocal, imageUrl, platformStyle} = useGamePresentation();
+    const {isLocal, imageUrl, platformStyle, trackers} = useGamePresentation();
     const {getGroupsForGame} = useGroups();
     const router = useRouter();
     const segments = useSegments();
@@ -79,6 +80,7 @@ export default function GameDetailsScreen() {
         }
     })();
     const game = isLocal ? userGames.find(entry => entry.db_id === parsed?.db_id) : parsed;
+    const {photos, failed} = useLocalScreenshots(isLocal ? game ?? undefined : undefined);
     if (!game) {
         return (
             <ScreenViewport backgroundColor={t.background}>
@@ -105,16 +107,17 @@ export default function GameDetailsScreen() {
 
     const {prequel, sequel} = getPrequelAndSequel(game?.series ?? [], game?.releaseDate ?? '');
 
-    const galleryImages = [...new Set((game.screenshot_urls ?? []).flatMap(url => imageUrl(url) || []))]; // maknuo game.image_url, jer je to cover slika koja je dosta blurry zbog rezolucije.
+    const galleryImages = [...new Set((game.screenshot_urls ?? []).flatMap(url => imageUrl(url) || []))];
+    for (const photo of photos) galleryImages.push(photo.uri);
     const platform = platformStyle(game.platform);
-    const prColor = progressColor(game.progress_value, game.progress_total)
+    const tracker = trackers?.find(item => item.key === game.progress_mode);
+    const prColor = tracker?.color ?? progressColor(game.progress_value, game.progress_total);
 
     const mode = game.progress_mode && isProgressModeKey(game.progress_mode)
         ? PROGRESS_MODE_MAP[game.progress_mode]
-        : null;
+        : tracker;
 
-    // nema progresa za nulu
-    const hasProgressValue = typeof game.progress_value === 'number' && game.progress_value > 0;
+    const hasProgressValue = typeof game.progress_value === 'number' && (game.progress_value > 0 || mode?.key.startsWith("local_"));
     const label = hasProgressValue ? progressLabel(game.progress_mode, game.progress_value, game.progress_total) : null;
 
     const metacriticColor = (() => {
@@ -184,6 +187,7 @@ export default function GameDetailsScreen() {
                     },
                 ]}>
 
+                    {failed && <Text style={{color: t.destructive}}>{tr("screens.localMode.screenshotError")}</Text>}
                     <ScreenshotCarousel images={galleryImages} isLocal={isLocal} onOpen={setSelectedIndex}/>
                     <View style={{
                         padding: 8,
@@ -232,7 +236,7 @@ export default function GameDetailsScreen() {
 
                         <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'}}>
                             {label ? (
-                                <View style={{gap: 2}}>
+                                <View style={{gap: 2, flexShrink: 1}}>
                                     <Text style={{
                                         fontSize: 12,
                                         color: t.secondaryText,

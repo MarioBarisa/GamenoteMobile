@@ -1,8 +1,10 @@
+import LocalGamePhotos from "@/components/LocalGamePhotos";
+import type {LocalPhotoChanges} from "@/services/localDatabase";
 import {ModalInput} from "@/components/AccountModal";
 import {screenContent} from "@/constants/layout";
 import {useLocalMode} from "@/context/localMode";
 import {
-    Alert, Platform,
+    ActivityIndicator, Alert, Platform,
     Pressable,
     ScrollView,
     StyleSheet,
@@ -20,7 +22,7 @@ import {GameNotFoundError, useUserGames} from "@/hooks/useUserGames";
 import {useGroups} from "@/context/GroupsContext";
 import {STATUS_CONFIG, GAME_STATUSES} from "@/common/StatusCommons";
 import * as Haptics from 'expo-haptics';
-import {PROGRESS_MODES} from "@/common/ProgressSources";
+import {validTrackerProgress, PROGRESS_MODES} from "@/common/ProgressSources";
 import {useTranslation} from "react-i18next";
 import SelectMenu from "@/components/SelectMenu";
 
@@ -32,6 +34,7 @@ export default function ModalEdit() {
     const {theme, themeColors: t} = useTheme();
     const {updateGame} = useUserGames();
     const {activeSource, document} = useLocalMode();
+    const progressModes = activeSource === "local" ? [...PROGRESS_MODES, ...document?.trackers ?? []] : PROGRESS_MODES;
     const {groups, addGameToGroup, removeGameFromGroup, getGroupsForGame} = useGroups();
 
     const original: Game = (() => {
@@ -42,9 +45,12 @@ export default function ModalEdit() {
         }
     })();
 
+    const [picking, setPicking] = useState(false);
+    const [photos, setPhotos] = useState<LocalPhotoChanges>({added: [], removed: []});
+    const [saving, setSaving] = useState(false);
     const [form, setForm] = useState<Partial<Game>>({
         title: original.title,
-        status: original.status,
+        status: original.status && GAME_STATUSES.includes(original.status) ? original.status : undefined,
         rating: original.rating,
         play_time: original.play_time,
         notes: original.notes,
@@ -64,8 +70,13 @@ export default function ModalEdit() {
     const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>(initialGroupIds);
 
     const handleSave = async () => {
+        if (picking || saving) return;
         if (activeSource === "local" && !form.title?.trim()) {
             Alert.alert(tr("addGame.requiredAlert"), tr("screens.localMode.gameTitle"));
+            return;
+        }
+        if (form.progress_mode?.startsWith("local_") && !validTrackerProgress(form.progress_value, form.progress_total)) {
+            Alert.alert(tr("editGame.errorTitle"), tr("screens.localMode.trackerProgressError"));
             return;
         }
         if (form.progress_value !== undefined && form.progress_total !== undefined && form.progress_value > form.progress_total) {
@@ -79,9 +90,11 @@ export default function ModalEdit() {
                 Alert.alert(tr("gameDetails.notFound"));
                 return;
             }
+            setSaving(true);
             try {
-                await updateGame(original.db_id, {...form, title: form.title?.trim()}, {add: toAdd, remove: toRemove});
+                await updateGame(original.db_id, {...form, title: form.title?.trim()}, {add: toAdd, remove: toRemove}, photos);
             } catch {
+                setSaving(false);
                 Alert.alert(tr("screens.localMode.storageError"));
                 return;
             }
@@ -179,8 +192,8 @@ export default function ModalEdit() {
                 <View style={{flexDirection: "row", alignItems: "center", gap: 8}}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.progressLabel')}</Text>
                     <SelectMenu
-                        label={form.progress_mode ? PROGRESS_MODES.find(m => m.key === form.progress_mode)?.label : tr('editGame.progressDefault')}
-                        options={PROGRESS_MODES.map(m => ({label: m.label, value: m.key}))}
+                        label={form.progress_mode ? progressModes.find(m => m.key === form.progress_mode)?.label : tr('editGame.progressDefault')}
+                        options={progressModes.map(m => ({label: m.label, value: m.key}))}
                         selected={form.progress_mode}
                         onSelect={value => patch('progress_mode', value)}
                     />
@@ -192,7 +205,9 @@ export default function ModalEdit() {
                         backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
                     }]}
                                value={form.progress_value?.toString() ?? ''}
-                               onChangeText={v => patch('progress_value', v === '' ? undefined : parseInt(v))}
+                               onChangeText={v => {
+                                   if (/^\d*$/.test(v)) patch('progress_value', v === '' ? undefined : Number(v));
+                               }}
                                keyboardType="numeric"
                                placeholder={tr('editGame.achievementPlaceholder')}
                                placeholderTextColor={t.secondaryText}
@@ -203,7 +218,9 @@ export default function ModalEdit() {
                         backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
                     }]}
                                value={form.progress_total?.toString() ?? ''}
-                               onChangeText={v => patch('progress_total', v === '' ? undefined : parseInt(v))}
+                               onChangeText={v => {
+                                   if (/^\d*$/.test(v)) patch('progress_total', v === '' ? undefined : Number(v));
+                               }}
                                keyboardType="numeric"
                                placeholder={tr('editGame.achievementPlaceholder')}
                                placeholderTextColor={t.secondaryText}
@@ -266,6 +283,8 @@ export default function ModalEdit() {
                         onSelect={value => patch('status', value)}
                     />
                 </View>
+                {activeSource === "local" && <LocalGamePhotos gameId={original.db_id} changes={photos} onChange={setPhotos}
+                                                                  picking={picking} setPicking={setPicking} saving={saving}/>}
                 <Text style={[styles.label, {color: t.text}]}>{tr('editGame.notesLabel')}</Text>
                 <TextInput style={[styles.notesInput, {
                     color: t.text,
@@ -285,10 +304,12 @@ export default function ModalEdit() {
                             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                         }
                     }}
+                    disabled={saving || picking}
                     accessibilityLabel={tr('editGame.saveA11y')}
                     style={[styles.saveButton, {backgroundColor: t.accent}]}
                 >
-                    <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('editGame.saveLabel')}</Text>
+                    {saving ? <ActivityIndicator color="#fff"/> :
+                        <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('editGame.saveLabel')}</Text>}
                 </Pressable>
             </View>
         </ScrollView>

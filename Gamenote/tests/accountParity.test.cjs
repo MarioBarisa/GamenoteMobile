@@ -208,10 +208,11 @@ test("The router blocks private deep links and tab mounts until the pending sess
     const local = {localModeEnabled: false, activeSource: "cloud"};
     const style = {background: "white", accent: "blue"};
     const {default: RootLayout, unstable_settings} = load("app/_layout.tsx", {
+        "@/context/recap": {RecapProvider: "recap"},
         react: {useEffect() {}, useRef: value => ({current: value})},
         "react/jsx-runtime": {jsx: element, jsxs: element},
         "react-native": {ActivityIndicator: "activity", View: "view"},
-        "expo-splash-screen": {preventAutoHideAsync() {}},
+        "expo-splash-screen": {async preventAutoHideAsync() {}},
         "expo-router": {Stack: {Protected, Screen}},
         "react-i18next": {useTranslation: () => ({t: key => key})},
         "@/context/GroupsContext": {GroupsProvider: "groups"},
@@ -229,7 +230,7 @@ test("The router blocks private deep links and tab mounts until the pending sess
     const rootNavigator = RootLayout().props.children.props.children.props.children.type;
     const gamesProvider = rootNavigator().props.children.props.children.props.children;
     assert.equal(gamesProvider.type, "games");
-    const appContent = gamesProvider.props.children.type;
+    const appContent = gamesProvider.props.children.props.children.type;
     assert.equal(appContent().type, "view");
 
     assert.equal(unstable_settings.anchor, "index");
@@ -238,6 +239,18 @@ test("The router blocks private deep links and tab mounts until the pending sess
         return child.props.guard ? [child.props.children].flat() : [];
     }).filter(child => child.type === Screen);
 
+    local.switchingToCloud = true;
+    local.activeSource = "local";
+    const switchingRoutes = availableRoutes().map(route => route.props.name);
+    assert.ok(switchingRoutes.includes("(tabs)"));
+    for (const route of ["addGroupModal", "modalEditGroups", "addGameModal", "modalEdit"]) {
+        assert.ok(!switchingRoutes.includes("(modals)/" + route));
+    }
+    assert.ok(!switchingRoutes.includes("settings"));
+    assert.ok(!switchingRoutes.includes("(modals)/manageAccountModal"));
+    assert.ok(!switchingRoutes.includes("(modals)/shareProfileModal"));
+    local.activeSource = "cloud";
+    local.switchingToCloud = false;
     for (const phase of ["checking", "mfa", "error"]) {
         auth.phase = phase;
         const routes = availableRoutes();
@@ -272,6 +285,8 @@ test("Profile switching keeps the same groups provider around navigation", () =>
     const {GroupsProvider} = load("context/GroupsContext.tsx", {
         react: {
             createContext: () => ({Provider}),
+            useRef: current => ({current}),
+            useMemo: callback => callback(),
             useCallback: callback => callback,
             useState: initial => [initial(), () => {}],
             useEffect() {},
@@ -294,7 +309,11 @@ test("Profile switching keeps the same groups provider around navigation", () =>
     }
 });
 
-test("Native tabs wait for a measured iOS 27 host and clear prior profile details", () => {
+test("Native tabs handle welcome dismissal, measured iOS 27 layout and profile changes", async context => {
+    context.mock.timers.enable({apis: ["setTimeout"]});
+    const routes = [];
+    let focused = true;
+    let seen = false;
     let activeSource = "cloud";
     let hasLayout = false;
     const refs = [];
@@ -317,21 +336,38 @@ test("Native tabs wait for a measured iOS 27 host and clear prior profile detail
                 return refs[index] ?? (refs[index] = {current: value});
             },
             useLayoutEffect: effect => effect(),
-            useEffect() {},
+            useEffect: effect => effect(),
         },
         "react/jsx-runtime": {jsx, jsxs: jsx},
-        "expo-router": {useSegments: () => ["(tabs)", "profile"], useNavigationContainerRef: () => navigation},
+        "expo-router": {
+            useSegments: () => focused ? ["(tabs)", "home"] : ["(modals)", "onboardingModal"],
+            useNavigationContainerRef: () => navigation, useIsFocused: () => focused,
+            router: {push: route => routes.push(route), navigate: route => routes.push(route)},
+        },
         "expo-router/native-tabs": {NativeTabs},
         "expo-router/react-navigation": {StackActions: {popTo: name => ({type: "POP_TO", name})}},
         "react-native": {Platform: {OS: "ios", Version: "27.1.2"}, View: "view"},
         "expo-haptics": {},
-        "@/context/settings": {useSettings: () => ({activeSource, vibrationsEnabled: false})},
+        "@/context/settings": {useSettings: () => ({vibrationsEnabled: false})},
+        "@/context/localMode": {useLocalMode: () => ({activeSource})},
         "@/context/theme": {useTheme: () => ({})},
         "@/context/auth": {useAuth: () => ({loggedIn: false})},
         "react-i18next": {useTranslation: () => ({t: key => key})},
-        "@react-native-async-storage/async-storage": {},
+        "@react-native-async-storage/async-storage": {__esModule: true, default: {
+            getItem: async () => seen, setItem: async () => { seen = true; },
+        }},
     });
     const render = () => { refIndex = 0; return TabsLayout().props; };
+    render();
+    await Promise.resolve();
+    context.mock.timers.tick(300);
+    focused = false;
+    render();
+    assert.deepEqual(routes, ["/(modals)/onboardingModal"]);
+    focused = true;
+    render();
+    render();
+    assert.deepEqual(routes, ["/(modals)/onboardingModal", "/(tabs)/profile"]);
     render().onLayout({nativeEvent: {layout: {width: 0, height: 0}}});
     assert.equal(render().children, false);
     render().onLayout({nativeEvent: {layout: {width: 951, height: 669}}});
@@ -360,7 +396,7 @@ test("Returning to the cloud profile stays targeted while the router is still on
     });
 
     Index();
-    assert.deepEqual(routes, ["/(tabs)/profile"]);
+    assert.deepEqual(routes, ["/(tabs)/home"]);
     routes.length = 0;
     returnToCloudProfile = true;
     phase = "checking";

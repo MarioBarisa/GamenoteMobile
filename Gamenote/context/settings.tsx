@@ -50,40 +50,6 @@ export function SettingsProvider({children}: { children: ReactNode }) {
     const currentSource = useRef<SourceSettings | null>(null);
     const [language, setLanguageState] = useState(getCurrentLanguage());
 
-    useEffect(() => {
-        let cancelled = false;
-        AsyncStorage.getItem(TCG_KEY).then(value => {
-            if (!cancelled && !tcgChanged.current && value !== null) {
-                if (value === "true") void preloadFoilTextures();
-                setTCGMode(value === "true");
-            }
-        }).catch(() => {
-            // Zadrži zadanu postavku bez spremljene vrijednosti
-        }).finally(() => {
-            if (!cancelled) setTCGSettingsLoaded(true);
-        });
-        return () => { cancelled = true; };
-    }, []);
-
-    useEffect(() => {
-        AsyncStorage.getItem(VIBRATIONS_KEY).then((value) => {
-            if (value !== null) {
-                setVibrationsEnabled(value === "true"); // Haptic feedback ZA TAB SWITCHING
-            }
-        });
-        AsyncStorage.getItem(COMPACT_KEY).then((value) => {
-            if (value !== null) {
-                setCompactCards(value === "true");
-            }
-        });
-        AsyncStorage.getItem(LANGUAGE_KEY).then((value) => {
-            if (value !== null) {
-                setLanguageState(value);
-                changeLanguage(value);
-            }
-        });
-    }, []);
-
     const applySourceSettings = useCallback((next: SourceSettings) => {
         currentSource.current = next;
         cloudAvailable = next.source === "cloud";
@@ -92,7 +58,9 @@ export function SettingsProvider({children}: { children: ReactNode }) {
 
     useEffect(() => {
         let active = true;
-        AsyncStorage.multiGet([LOCAL_MODE_KEY, SOURCE_KEY, LOCAL_ONBOARDING_KEY]).then(rows => {
+        AsyncStorage.multiGet([
+            LOCAL_MODE_KEY, SOURCE_KEY, LOCAL_ONBOARDING_KEY, VIBRATIONS_KEY, COMPACT_KEY, LANGUAGE_KEY, TCG_KEY,
+        ]).then(rows => {
             if (!active) return;
             const settings = Object.fromEntries(rows);
             const enabled = settings[LOCAL_MODE_KEY] === "true";
@@ -101,8 +69,22 @@ export function SettingsProvider({children}: { children: ReactNode }) {
                 source: enabled && settings[SOURCE_KEY] === "local" ? "local" : "cloud",
                 onboardingSeen: settings[LOCAL_ONBOARDING_KEY] === "true",
             });
+            if (settings[VIBRATIONS_KEY] !== null) setVibrationsEnabled(settings[VIBRATIONS_KEY] === "true");
+            if (settings[COMPACT_KEY] !== null) setCompactCards(settings[COMPACT_KEY] === "true");
+            const savedLanguage = settings[LANGUAGE_KEY];
+            if (savedLanguage && savedLanguage !== getCurrentLanguage()) {
+                setLanguageState(savedLanguage);
+                changeLanguage(savedLanguage);
+            }
+            if (!tcgChanged.current && settings[TCG_KEY] === "true") {
+                setTCGMode(true);
+                void preloadFoilTextures();
+            }
+            setTCGSettingsLoaded(true);
         }).catch(() => {
-            if (active) applySourceSettings({enabled: false, source: "cloud", onboardingSeen: false});
+            if (!active) return;
+            setTCGSettingsLoaded(true);
+            if (!currentSource.current) applySourceSettings({enabled: false, source: "cloud", onboardingSeen: false});
         });
         return () => { active = false; };
     }, [applySourceSettings]);

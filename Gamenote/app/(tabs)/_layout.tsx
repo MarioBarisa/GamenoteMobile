@@ -1,8 +1,9 @@
 import {NativeTabs} from "expo-router/native-tabs";
-import {router, useNavigationContainerRef, useSegments} from "expo-router";
+import {router, useIsFocused, useNavigationContainerRef, useSegments} from "expo-router";
 import {StackActions} from "expo-router/react-navigation";
 import {Platform, View} from "react-native";
 import * as Haptics from "expo-haptics";
+import {useLocalMode} from "@/context/localMode";
 import {useSettings} from "@/context/settings";
 import {useTheme} from "@/context/theme";
 import {useEffect, useLayoutEffect, useRef, useState} from "react";
@@ -23,7 +24,17 @@ export default function TabsLayout() {
     const segments = useSegments();
     const tabSegment = segments[0] === "(tabs)" ? segments[1] : undefined;
     const previousTabRef = useRef(tabSegment);
-    const {vibrationsEnabled, activeSource} = useSettings();
+    const focused = useIsFocused();
+    const welcomeOpened = useRef(false);
+
+    useEffect(() => {
+        if (!focused || !welcomeOpened.current) return;
+        welcomeOpened.current = false;
+        if (tabSegment !== "profile") router.navigate("/(tabs)/profile");
+    }, [focused, tabSegment]);
+
+    const {vibrationsEnabled} = useSettings();
+    const {activeSource, changingSource, switchingToCloud} = useLocalMode();
     const {accent} = useTheme();
     const [hasLayout, setHasLayout] = useState(false);
     const navigation = useNavigationContainerRef();
@@ -48,6 +59,7 @@ export default function TabsLayout() {
         AsyncStorage.getItem(ONBOARDING_KEY).then(seen => {
             if (!active || seen) return;
             timer = setTimeout(() => {
+                welcomeOpened.current = true;
                 router.push("/(modals)/onboardingModal");
                 AsyncStorage.setItem(ONBOARDING_KEY, 'true');
             }, 300);
@@ -97,12 +109,14 @@ export default function TabsLayout() {
         </NativeTabs>
     );
 
-    if (iosVersion < 27) return tabs;
+    const blocked = changingSource || switchingToCloud;
+    const ready = iosVersion < 27 || hasLayout;
     return (
-        <View style={{flex: 1}} onLayout={hasLayout ? undefined : ({nativeEvent: {layout}}) => {
+        <View style={{flex: 1}} pointerEvents={blocked ? "none" : "auto"} accessibilityElementsHidden={blocked}
+              onLayout={ready ? undefined : ({nativeEvent: {layout}}) => {
             if (layout.width > 0 && layout.height > 0) setHasLayout(true);
         }}>
-            {hasLayout && tabs}
+            {ready && tabs}
         </View>
     );
 }

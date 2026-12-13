@@ -15,7 +15,7 @@ export default function Index() {
         if (phase === "mfa" || phase === "error") {
             router.push("/(modals)/mfaSignInModal");
         } else if (phase === "ready" || phase === "guest") {
-            router.replace(phase === "ready" && !openRecoveredProfile && !openProfileAfterSignIn && !returnToCloudProfile
+            router.replace(!openRecoveredProfile && !openProfileAfterSignIn && !returnToCloudProfile
                 ? "/(tabs)/home" : "/(tabs)/profile");
         }
     }, [phase, openRecoveredProfile, openProfileAfterSignIn, returnToCloudProfile, router]));

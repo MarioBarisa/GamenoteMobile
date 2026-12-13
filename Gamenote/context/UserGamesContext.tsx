@@ -1,13 +1,15 @@
-import {createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode} from "react";
+import {createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode} from "react";
 import {AppState} from "react-native";
+import {isCloudSourceAvailable} from "@/context/settings";
 import {useAuth} from "@/context/auth";
 import {useLocalMode} from "@/context/localMode";
 import {addLocalGame, deleteLocalGame, loadLocalData, updateLocalGame} from "@/services/localData";
 import {supabase} from "@/services/supabase";
+import type {LocalPhotoChanges} from "@/services/localDatabase";
 import type {Game} from "@/common/Game";
 import {PLACEHOLDER_GAMES} from "@/constants/PLACEHOLDER_GAMES";
 import {gameToSupabaseRow, partialGameToSupabaseRow, supabaseRowToGame, USER_GAME_COLUMNS} from "@/services/userGameRows";
-import {getGamesSnapshot, loadGames, needsForegroundRefresh, onGamesChanged, subscribeToGames, writeGames} from "@/services/gamesCache";
+import {clearPausedLibrary, getGamesSnapshot, loadGames, needsForegroundRefresh, onGamesChanged, subscribeToGames, writeGames} from "@/services/gamesCache";
 
 const EMPTY_GAMES: Game[] = [];
 
@@ -31,11 +33,11 @@ function useLibrary() {
     }, [userId, requestMirrorRefresh]);
 
     useEffect(() => {
-        if (isLocal) {
-            void loadLocalData().catch(() => {});
+        if (isLocal) return;
+        if (!userId) {
+            if (phase === "guest") clearPausedLibrary();
             return;
         }
-        if (!userId) return;
         const unsubscribe = subscribeToGames(supabase, userId, force => {
             void refreshCloud(force, force);
         });
@@ -44,9 +46,9 @@ function useLibrary() {
         });
         return () => {
             foreground.remove();
-            unsubscribe();
+            unsubscribe(!isCloudSourceAvailable());
         };
-    }, [isLocal, userId, refreshCloud]);
+    }, [isLocal, phase, userId, refreshCloud]);
 
     const refresh = useCallback(async () => {
         if (isLocal) await loadLocalData().catch(() => {});
@@ -54,9 +56,9 @@ function useLibrary() {
         else setDemoGames(PLACEHOLDER_GAMES);
     }, [isLocal, userId, refreshCloud]);
 
-    const addGame = useCallback(async (game: Game, groupIds?: string[]): Promise<void> => {
+    const addGame = useCallback(async (game: Game, groupIds?: string[], photos?: LocalPhotoChanges): Promise<void> => {
         if (isLocal) {
-            await addLocalGame(game, groupIds);
+            await addLocalGame(game, groupIds, photos);
             return;
         }
         if (!userId) return;
@@ -77,8 +79,8 @@ function useLibrary() {
         requestMirrorRefresh();
     }, [isLocal, userId, requestMirrorRefresh]);
 
-    const updateGame = useCallback(async (gameId: string, updates: Partial<Game>, groupChanges?: {add: string[]; remove: string[]}): Promise<void> => {
-        if (isLocal) return updateLocalGame(gameId, updates, groupChanges);
+    const updateGame = useCallback(async (gameId: string, updates: Partial<Game>, groupChanges?: {add: string[]; remove: string[]}, photos?: LocalPhotoChanges): Promise<void> => {
+        if (isLocal) return updateLocalGame(gameId, updates, groupChanges, photos);
         if (!userId) return;
 
         const row = partialGameToSupabaseRow(updates);
@@ -121,15 +123,11 @@ function useLibrary() {
     if (isLocal) games = document?.games ?? EMPTY_GAMES;
     else if (userId) games = snapshot?.error && !snapshot.hasLoaded ? PLACEHOLDER_GAMES : snapshot?.games ?? EMPTY_GAMES;
 
-    return {
-        games,
-        isLoading: isLocal ? !document && !storageError : Boolean(userId && (snapshot?.isLoading ?? true)),
-        error: isLocal ? (storageError ? "screens.localMode.storageError" : null) : snapshot?.error ?? null,
-        addGame,
-        updateGame,
-        deleteGame,
-        refresh,
-    };
+    const isLoading = isLocal ? !document && !storageError : Boolean(userId && (snapshot?.isLoading ?? true));
+    const error = isLocal ? (storageError ? "screens.localMode.storageError" : null) : snapshot?.error ?? null;
+    return useMemo(() => ({
+        games, isLoading, error, addGame, updateGame, deleteGame, refresh,
+    }), [games, isLoading, error, addGame, updateGame, deleteGame, refresh]);
 }
 
 const UserGamesContext = createContext<ReturnType<typeof useLibrary> | null>(null);

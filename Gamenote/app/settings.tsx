@@ -3,15 +3,17 @@ import {screenContent} from "@/constants/layout";
 import {ScreenScrollView} from "@/components/ScreenViewport";
 import {useRouter} from "expo-router";
 import {SymbolView} from "expo-symbols";
-import {loadLocalData} from "@/services/localData";
 import {Alert, Pressable, View, Text, StyleSheet, Switch} from "react-native";
 import {useTheme} from "@/context/theme";
+import {useAuth} from "@/context/auth";
+import {importCloudAvatar} from "@/services/localPhotos";
 import {useSettings} from "@/context/settings";
 import {useTranslation} from "react-i18next";
 import AccentColorPicker from "@/components/AccentColorPicker";
 import SelectMenu from "@/components/SelectMenu";
 
 export default function SettingsScreen() {
+    const {avatarUrl} = useAuth();
     const {theme, preference, setPreference, themeColors} = useTheme();
     const {vibrationsEnabled, setVibrationsEnabled, compactCards, setCompactCards, tcgMode, setTCGMode, language, setLanguage, localModeEnabled, setLocalModeEnabled} = useSettings();
     const {t} = useTranslation();
@@ -28,9 +30,11 @@ export default function SettingsScreen() {
     async function toggleLocalMode(value: boolean) {
         setChangingMode(true);
         try {
-            if (value) await loadLocalData();
             const first = await setLocalModeEnabled(value);
             setOpenOnboarding(first);
+            if (first && typeof avatarUrl === "string" && avatarUrl.trim()) {
+                void importCloudAvatar(avatarUrl).catch(() => Alert.alert(t("screens.localMode.avatarImportError")));
+            }
         } catch {
             Alert.alert(t("screens.localMode.storageError"));
         } finally {

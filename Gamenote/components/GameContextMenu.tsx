@@ -8,13 +8,12 @@ import {Image} from "expo-image";
 import {SymbolView} from "expo-symbols";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {useTranslation} from "react-i18next";
-import {Game} from "@/common/Game";
 import {useTheme} from "@/context/theme";
 
 export type MenuAnchor = {x: number; y: number; width: number; height: number};
 
 type Props = {
-    game: Game;
+    imageUri?: string;
     anchor: MenuAnchor | null;
     visible: boolean;
     onClose: () => void;
@@ -28,7 +27,7 @@ const MENU_HEIGHT = 108;
 const SUPPORTS_GLASS = parseInt(String(Platform.Version), 10) >= 26;
 
 // Kontekstni izbornik s podignutim pregledom
-export default function GameContextMenu({game, anchor, visible, onClose, onDismiss, onEdit, onDelete}: Props) {
+export default function GameContextMenu({imageUri, anchor, visible, onClose, onDismiss, onEdit, onDelete}: Props) {
     const {themeColors: c, theme} = useTheme();
     const {t: tr} = useTranslation();
     const insets = useSafeAreaInsets();
@@ -51,7 +50,6 @@ export default function GameContextMenu({game, anchor, visible, onClose, onDismi
 
     if (!anchor) return null;
 
-    const imageUri = game.image_url || game.background_image || null;
     const previewWidth = Math.min(anchor.width, Math.max(0, screenHeight - insets.top - insets.bottom - 32) * 0.75);
     const previewHeight = previewWidth * 4 / 3;
     const previewTop = Math.max(insets.top + 16, Math.min(anchor.y, screenHeight - insets.bottom - previewHeight - 16));
@@ -110,7 +108,7 @@ export default function GameContextMenu({game, anchor, visible, onClose, onDismi
             >
                 <View style={[styles.previewCard, {backgroundColor: c.card}]}>
                     {imageUri ? (
-                        <Image source={{uri: imageUri}} style={styles.image} contentFit="cover" cachePolicy="memory-disk"/>
+                        <Image source={{uri: imageUri}} style={styles.image} contentFit="cover" cachePolicy="memory"/>
                     ) : (
                         <View style={styles.placeholder}>
                             <Text style={{color: c.secondaryText}}>{tr("common.noImage")}</Text>

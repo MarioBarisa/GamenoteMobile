@@ -6,6 +6,8 @@ export interface Game {
   title: string
   game_id: string
   db_id?: string
+  created_at?: string
+  catalog_id?: string
   platform?: string
   genre?: string
   status?: GameStatus //'playing' | 'paused' | 'completed' | 'dropped' | 'backlog' | 'wishlist'
