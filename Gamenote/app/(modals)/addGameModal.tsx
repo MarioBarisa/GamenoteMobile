@@ -21,7 +21,7 @@ import {SymbolView} from "expo-symbols";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import {useUserGames} from "@/hooks/useUserGames";
 import {useGroups} from "@/context/GroupsContext";
-import {STATUS_CONFIG, GAME_STATUSES} from "@/common/StatusCommons";
+import {STATUS_CONFIG, GAME_STATUSES, todayISODate, endDateForStatus} from "@/common/StatusCommons";
 import * as Haptics from 'expo-haptics';
 import {validTrackerProgress, PROGRESS_MODES, PLATFORM_PROGRESS_MODE} from "@/common/ProgressSources";
 import {useTranslation} from "react-i18next";
@@ -53,7 +53,7 @@ export default function AddGameModal() {
         rating: undefined,
         play_time: undefined,
         notes: undefined,
-        start_date: undefined,
+        start_date: todayISODate(),
         end_date: undefined,
         progress_value: undefined,
         progress_total: 100,
@@ -284,7 +284,11 @@ export default function AddGameModal() {
                         label={form.status ? STATUS_CONFIG[form.status].label : tr('editGame.statusDefault')}
                         options={GAME_STATUSES.map(status => ({label: STATUS_CONFIG[status].label, value: status}))}
                         selected={form.status}
-                        onSelect={value => patch('status', value)}
+                        onSelect={value => setForm(prev => ({
+                                ...prev,
+                                status: value,
+                                end_date: endDateForStatus(value, prev.end_date),
+                            }))}
                     />
                 </View>
 

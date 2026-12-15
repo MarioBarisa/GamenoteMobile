@@ -36,3 +36,9 @@ export const GAME_STATUSES = [
   'backlog',
     'wishlist',
 ] as const
+
+export const todayISODate = () => new Date().toISOString().split('T')[0];
+
+// Kraj igranja se pamti za završene i napuštene igre
+export const endDateForStatus = (status?: string, current?: string) =>
+    (status === 'dropped' || status === 'completed') && !current ? todayISODate() : current;

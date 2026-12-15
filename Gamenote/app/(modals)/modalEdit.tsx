@@ -20,7 +20,7 @@ import {SymbolView} from "expo-symbols";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import {GameNotFoundError, useUserGames} from "@/hooks/useUserGames";
 import {useGroups} from "@/context/GroupsContext";
-import {STATUS_CONFIG, GAME_STATUSES} from "@/common/StatusCommons";
+import {STATUS_CONFIG, GAME_STATUSES, endDateForStatus} from "@/common/StatusCommons";
 import * as Haptics from 'expo-haptics';
 import {validTrackerProgress, PROGRESS_MODES} from "@/common/ProgressSources";
 import {useTranslation} from "react-i18next";
@@ -280,7 +280,11 @@ export default function ModalEdit() {
                         label={form.status ? STATUS_CONFIG[form.status].label : tr('editGame.statusDefault')}
                         options={GAME_STATUSES.map(status => ({label: STATUS_CONFIG[status].label, value: status}))}
                         selected={form.status}
-                        onSelect={value => patch('status', value)}
+                        onSelect={value => setForm(prev => ({
+                                ...prev,
+                                status: value,
+                                end_date: endDateForStatus(value, prev.end_date),
+                            }))}
                     />
                 </View>
                 {activeSource === "local" && <LocalGamePhotos gameId={original.db_id} changes={photos} onChange={setPhotos}
