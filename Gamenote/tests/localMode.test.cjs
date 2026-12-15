@@ -535,7 +535,7 @@ test("Manual local entry attaches a poster and screenshots without a catalog des
         "@/components/SelectMenu": {__esModule: true, default: "menu"},
         "@/hooks/useUserGames": {useUserGames: () => ({addGame: data.addLocalGame})},
         "@/services/localData": data,
-        "@/common/StatusCommons": {GAME_STATUSES: ["playing"], STATUS_CONFIG: {playing: {label: "Playing"}}},
+        "@/common/StatusCommons": {GAME_STATUSES: ["playing"], STATUS_CONFIG: {playing: {label: "Playing"}}, todayISODate: () => "2026-01-01", endDateForStatus: () => undefined},
         "@/common/ProgressSources": progress,
     });
     const render = () => { index = 0; return AddGame(); };
@@ -553,6 +553,7 @@ test("Manual local entry attaches a poster and screenshots without a catalog des
     submit();
     const [record] = (await data.loadLocalData()).games;
     assert.equal(record.image_url, undefined);
+    assert.equal(record.start_date, "2026-01-01");
     assert.deepEqual(await posterFor(data, record.db_id), await photo(6).bytes());
     assert.deepEqual(record.screenshot_urls, []);
     assert.deepEqual(await photosFor(data, record.db_id), [1, 2]);
