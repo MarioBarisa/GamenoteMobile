@@ -282,7 +282,7 @@ export default function ModalEdit() {
                         selected={form.status}
                         onSelect={value => setForm(prev => ({
                                 ...prev,
-                                status: value,
+                                status: value as Game['status'],
                                 end_date: endDateForStatus(value, prev.end_date),
                             }))}
                     />
