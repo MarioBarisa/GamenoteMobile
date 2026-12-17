@@ -429,6 +429,8 @@
     "savedTitle": "Saved",
     "savedMsg": "{{title}} updated.",
     "ratingLabel": "Rating:",
+    "dateOrderError": "The end date cannot be before the start date.",
+    "addDate": "Add date",
     "startDateLabel": "Start date:",
     "endDateLabel": "End date:",
     "platformLabel": "Platform: ",

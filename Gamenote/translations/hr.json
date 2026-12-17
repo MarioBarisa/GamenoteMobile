@@ -430,6 +430,8 @@
     "savedTitle": "Spremljeno",
     "savedMsg": "{{title}} ažuriran.",
     "ratingLabel": "Ocjena:",
+    "dateOrderError": "Datum završetka ne može biti prije datuma početka igranja.",
+    "addDate": "Dodaj datum",
     "startDateLabel": "Početak igranja:",
     "endDateLabel": "Kraj igranja:",
     "platformLabel": "Platforma: ",

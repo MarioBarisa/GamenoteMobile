@@ -13,7 +13,7 @@ import {SeriesGame} from "@/common/GameSeries";
 import {useTheme} from "@/context/theme";
 import {colors} from "@/constants/theme";
 import {SymbolView} from "expo-symbols";
-import {STATUS_CONFIG} from "@/common/StatusCommons";
+import {gameDate, STATUS_CONFIG} from "@/common/StatusCommons";
 import {isProgressModeKey, PROGRESS_MODE_MAP, progressLabel, progressColor} from "@/common/ProgressSources";
 import {useTranslation} from "react-i18next";
 import {useUserGames} from "@/hooks/useUserGames";
@@ -281,7 +281,7 @@ export default function GameDetailsScreen() {
                                           numberOfLines={1}
                                           adjustsFontSizeToFit
                                           minimumFontScale={0.8}>
-                                        {tr("gameDetails.startLabel")}{new Date(game.start_date).toLocaleDateString('en-GB')}
+                                        {tr("gameDetails.startLabel")}{gameDate(game.start_date).toLocaleDateString('en-GB')}
                                     </Text>
                                 ) : <Text style={{color: t.secondaryText, fontSize: isLargeScreen ? 15 : 13}}>?</Text>}
 
@@ -296,7 +296,7 @@ export default function GameDetailsScreen() {
                                           numberOfLines={1}
                                           adjustsFontSizeToFit
                                           minimumFontScale={0.8}>
-                                        {tr("gameDetails.endLabel")}{new Date(game.end_date).toLocaleDateString('en-GB')}
+                                        {tr("gameDetails.endLabel")}{gameDate(game.end_date).toLocaleDateString('en-GB')}
                                     </Text>
                                 ) : <Text style={{color: t.secondaryText, fontSize: isLargeScreen ? 15 : 13}}>{tr("gameDetails.now")}</Text>}
                             </View>

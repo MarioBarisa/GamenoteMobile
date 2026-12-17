@@ -21,7 +21,9 @@ import {SymbolView} from "expo-symbols";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import {useUserGames} from "@/hooks/useUserGames";
 import {useGroups} from "@/context/GroupsContext";
-import {STATUS_CONFIG, GAME_STATUSES} from "@/common/StatusCommons";
+import {
+    STATUS_CONFIG, GAME_STATUSES, endDateForStatus, endsBeforeStart, gameDate, localISODate, startDateForStatus
+} from "@/common/StatusCommons";
 import * as Haptics from 'expo-haptics';
 import {validTrackerProgress, PROGRESS_MODES, PLATFORM_PROGRESS_MODE} from "@/common/ProgressSources";
 import {useTranslation} from "react-i18next";
@@ -48,12 +50,13 @@ export default function AddGameModal() {
         }
     })();
 
+    const [automaticStart, setAutomaticStart] = useState(true);
     const [form, setForm] = useState<Partial<Game>>({
         status: undefined,
         rating: undefined,
         play_time: undefined,
         notes: undefined,
-        start_date: undefined,
+        start_date: localISODate(),
         end_date: undefined,
         progress_value: undefined,
         progress_total: 100,
@@ -81,6 +84,10 @@ export default function AddGameModal() {
         if (manual && !form.title?.trim()) missing.push(tr("screens.localMode.gameTitle"));
         if (missing.length > 0) {
             Alert.alert(tr('addGame.requiredAlert'), missing.join('\n'));
+            return false;
+        }
+        if (endsBeforeStart(form.start_date, form.end_date)) {
+            Alert.alert(tr('editGame.errorTitle'), tr('editGame.dateOrderError'));
             return false;
         }
         if (form.progress_mode?.startsWith("local_") && !validTrackerProgress(form.progress_value, form.progress_total)) {
@@ -139,10 +146,6 @@ export default function AddGameModal() {
         }
     };
 
-    const parseDate = (iso?: string) => iso ? new Date(iso) : new Date();
-
-
-
     return (
         <ScrollView contentContainerStyle={[screenContent.form, {gap: 10, padding: 8}]}
                     style={{backgroundColor: t.backgroundModal}}
@@ -185,25 +188,37 @@ export default function AddGameModal() {
 
                 <View style={{flexDirection: 'row', gap: 8, paddingVertical: 8, alignItems: 'center'}}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.startDateLabel')}</Text>
-                    <DateTimePicker
-                        value={parseDate(form.start_date)}
-                        mode="date"
-                        display="compact"
-                        onValueChange={(_e, date) => {
-                            patch('start_date', date.toISOString().split('T')[0]);
-                        }}
-                        maximumDate={new Date()}
-                    />
+                    {form.start_date ? (
+                        <DateTimePicker
+                            accessibilityLabel={tr('editGame.startDateLabel')}
+                            value={gameDate(form.start_date)}
+                            mode="date"
+                            display="compact"
+                            onValueChange={(_e, date) => {
+                                setAutomaticStart(false);
+                                patch('start_date', localISODate(date));
+                            }}
+                            maximumDate={new Date()}
+                        />
+                    ) : (
+                        <Pressable onPress={() => {
+                            setAutomaticStart(false);
+                            patch('start_date', localISODate());
+                        }} accessibilityRole="button">
+                            <Text style={{color: t.accent}}>{tr('editGame.addDate')}</Text>
+                        </Pressable>
+                    )}
                 </View>
 
                 <View style={{flexDirection: 'row', gap: 8, paddingVertical: 8, alignItems: 'center'}}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.endDateLabel')}</Text>
                     <DateTimePicker
-                        value={parseDate(form.end_date)}
+                        accessibilityLabel={tr('editGame.endDateLabel')}
+                        value={gameDate(form.end_date)}
                         mode="date"
                         display="compact"
                         onValueChange={(_e, date) => {
-                            patch('end_date', date.toISOString().split('T')[0]);
+                            patch('end_date', localISODate(date));
                         }}
                         maximumDate={new Date()}
                     />
@@ -284,7 +299,14 @@ export default function AddGameModal() {
                         label={form.status ? STATUS_CONFIG[form.status].label : tr('editGame.statusDefault')}
                         options={GAME_STATUSES.map(status => ({label: STATUS_CONFIG[status].label, value: status}))}
                         selected={form.status}
-                        onSelect={value => patch('status', value)}
+                        onSelect={value => setForm(prev => ({
+                            ...prev,
+                            status: value as Game['status'],
+                            start_date: automaticStart
+                                ? startDateForStatus(prev.status, value, prev.start_date)
+                                : prev.start_date,
+                            end_date: endDateForStatus(value, prev.end_date),
+                        }))}
                     />
                 </View>
 

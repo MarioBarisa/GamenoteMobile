@@ -20,7 +20,9 @@ import {SymbolView} from "expo-symbols";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import {GameNotFoundError, useUserGames} from "@/hooks/useUserGames";
 import {useGroups} from "@/context/GroupsContext";
-import {STATUS_CONFIG, GAME_STATUSES} from "@/common/StatusCommons";
+import {
+    STATUS_CONFIG, GAME_STATUSES, endDateForStatus, endsBeforeStart, gameDate, localISODate, startDateForStatus
+} from "@/common/StatusCommons";
 import * as Haptics from 'expo-haptics';
 import {validTrackerProgress, PROGRESS_MODES} from "@/common/ProgressSources";
 import {useTranslation} from "react-i18next";
@@ -48,6 +50,7 @@ export default function ModalEdit() {
     const [picking, setPicking] = useState(false);
     const [photos, setPhotos] = useState<LocalPhotoChanges>({added: [], removed: []});
     const [saving, setSaving] = useState(false);
+    const [automaticStart, setAutomaticStart] = useState(!original.start_date);
     const [form, setForm] = useState<Partial<Game>>({
         title: original.title,
         status: original.status && GAME_STATUSES.includes(original.status) ? original.status : undefined,
@@ -64,8 +67,6 @@ export default function ModalEdit() {
 
     const patch = (key: keyof Game, value: any) => setForm(prev => ({...prev, [key]: value}));
 
-    const parseDate = (iso?: string) => iso ? new Date(iso) : new Date();
-
     const initialGroupIds = getGroupsForGame(original.db_id ?? original.game_id).map(g => g.id);
     const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>(initialGroupIds);
 
@@ -73,6 +74,10 @@ export default function ModalEdit() {
         if (picking || saving) return;
         if (activeSource === "local" && !form.title?.trim()) {
             Alert.alert(tr("addGame.requiredAlert"), tr("screens.localMode.gameTitle"));
+            return;
+        }
+        if (endsBeforeStart(form.start_date, form.end_date)) {
+            Alert.alert(tr('editGame.errorTitle'), tr('editGame.dateOrderError'));
             return;
         }
         if (form.progress_mode?.startsWith("local_") && !validTrackerProgress(form.progress_value, form.progress_total)) {
@@ -158,24 +163,36 @@ export default function ModalEdit() {
                 </View>
                 <View style={{flexDirection: 'row', gap: 8, paddingVertical: 8}}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.startDateLabel')}</Text>
-                    <DateTimePicker
-                        value={parseDate(form.start_date)}
-                        mode="date"
-                        display="compact"
-                        onValueChange={(_e, date) => {
-                            patch('start_date', date.toISOString().split('T')[0]);
-                        }}
-                        maximumDate={new Date()}
-                    />
+                    {form.start_date ? (
+                        <DateTimePicker
+                            accessibilityLabel={tr('editGame.startDateLabel')}
+                            value={gameDate(form.start_date)}
+                            mode="date"
+                            display="compact"
+                            onValueChange={(_e, date) => {
+                                setAutomaticStart(false);
+                                patch('start_date', localISODate(date));
+                            }}
+                            maximumDate={new Date()}
+                        />
+                    ) : (
+                        <Pressable onPress={() => {
+                            setAutomaticStart(false);
+                            patch('start_date', localISODate());
+                        }} accessibilityRole="button">
+                            <Text style={{color: t.accent}}>{tr('editGame.addDate')}</Text>
+                        </Pressable>
+                    )}
                 </View>
                 <View style={{flexDirection: 'row', gap: 8, paddingVertical: 8}}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.endDateLabel')}</Text>
                     <DateTimePicker
-                        value={parseDate(form.end_date)}
+                        accessibilityLabel={tr('editGame.endDateLabel')}
+                        value={gameDate(form.end_date)}
                         mode="date"
                         display="compact"
                         onValueChange={(_e, date) => {
-                            patch('end_date', date.toISOString().split('T')[0]);
+                            patch('end_date', localISODate(date));
                         }}
                         maximumDate={new Date()}
                     />
@@ -280,7 +297,14 @@ export default function ModalEdit() {
                         label={form.status ? STATUS_CONFIG[form.status].label : tr('editGame.statusDefault')}
                         options={GAME_STATUSES.map(status => ({label: STATUS_CONFIG[status].label, value: status}))}
                         selected={form.status}
-                        onSelect={value => patch('status', value)}
+                        onSelect={value => setForm(prev => ({
+                            ...prev,
+                            status: value as Game['status'],
+                            start_date: automaticStart
+                                ? startDateForStatus(prev.status, value, prev.start_date)
+                                : prev.start_date,
+                            end_date: endDateForStatus(value, prev.end_date),
+                        }))}
                     />
                 </View>
                 {activeSource === "local" && <LocalGamePhotos gameId={original.db_id} changes={photos} onChange={setPhotos}

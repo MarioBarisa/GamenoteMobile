@@ -500,14 +500,15 @@ function findElement(node, matches) {
     return findElement(node.props?.children, matches);
 }
 
-test("Manual local entry attaches a poster and screenshots without a catalog description", async () => {
-    const {data, saved} = fixture();
+const statusCommons = load("common/StatusCommons.tsx", {});
+
+function gameModal(data, original) {
     const hooks = [];
     const alerts = [];
     let index = 0;
-    let params = {};
+    const params = original ? {game: JSON.stringify(original)} : {};
     const element = (type, props) => ({type, props});
-    const {default: AddGame} = load("app/(modals)/addGameModal.tsx", {
+    const {default: Modal} = load(original ? "app/(modals)/modalEdit.tsx" : "app/(modals)/addGameModal.tsx", {
         react: {
             useState: initial => {
                 const slot = index++;
@@ -530,19 +531,121 @@ test("Manual local entry attaches a poster and screenshots without a catalog des
         "@/constants/layout": {screenContent: {}},
         "@/context/theme": {useTheme: () => ({themeColors: {}})},
         "@/context/localMode": {useLocalMode: () => ({activeSource: "local", document: {platforms: ["PC"]}})},
-        "@/context/GroupsContext": {useGroups: () => ({groups: []})},
+        "@/context/GroupsContext": {useGroups: () => ({groups: [], getGroupsForGame: () => []})},
         "@/components/AccountModal": {ModalInput: "field"},
         "@/components/SelectMenu": {__esModule: true, default: "menu"},
-        "@/hooks/useUserGames": {useUserGames: () => ({addGame: data.addLocalGame})},
+        "@/hooks/useUserGames": {useUserGames: () => ({addGame: data.addLocalGame, updateGame: data.updateLocalGame})},
         "@/services/localData": data,
-        "@/common/StatusCommons": {GAME_STATUSES: ["playing"], STATUS_CONFIG: {playing: {label: "Playing"}}},
+        "@/common/StatusCommons": statusCommons,
         "@/common/ProgressSources": progress,
     });
-    const render = () => { index = 0; return AddGame(); };
+    const render = () => { index = 0; return Modal(); };
     const field = key => findElement(render(), node => node.type === "field" && node.props.accessibilityLabel === key);
     const action = label => findElement(render(), node => node.props?.accessibilityLabel === label).props.onPress;
     const select = (label, value) => findElement(render(), node => node.type === "menu" && node.props.label === label).props.onSelect(value);
-    const submit = () => action("addGame.addButton")();
+    const submit = () => action(original ? "editGame.saveA11y" : "addGame.addButton")();
+    const setDate = (key, date) => findElement(render(), node =>
+        node.props?.accessibilityLabel === `editGame.${key}DateLabel`).props.onValueChange({}, date);
+    return {render, field, select, submit, params, alerts, setDate};
+}
+
+for (const status of ["wishlist", "backlog"]) {
+    test(`${status} starts only when switched to playing`, async () => {
+        const {data} = fixture();
+        const label = statusCommons.STATUS_CONFIG[status].label;
+        const add = gameModal(data);
+        add.field("screens.localMode.gameTitle").props.onChangeText("Waiting");
+        add.select("editGame.platformDefault", "PC");
+        add.select("editGame.statusDefault", status);
+        add.submit();
+        const [record] = (await data.loadLocalData()).games;
+        assert.equal(record.start_date, undefined);
+
+        const edit = gameModal(data, record);
+        edit.select(label, "playing");
+        edit.select("Playing", status);
+        edit.submit();
+        const [waiting] = (await data.loadLocalData()).games;
+        assert.equal(waiting.start_date, undefined);
+
+        const play = gameModal(data, waiting);
+        play.select(label, "playing");
+        play.submit();
+        const [playing] = (await data.loadLocalData()).games;
+        assert.equal(playing.start_date, statusCommons.localISODate());
+        assert.equal(playing.status, "playing");
+    });
+}
+
+test("Both modals reject reversed dates and preserve the timeline on replay", async () => {
+    const {data} = fixture();
+    const add = gameModal(data);
+    add.field("screens.localMode.gameTitle").props.onChangeText("Replay");
+    add.select("editGame.platformDefault", "PC");
+    add.select("editGame.statusDefault", "completed");
+    add.setDate("start", new Date(2024, 0, 3));
+    add.setDate("end", new Date(2024, 0, 2));
+    add.submit();
+    assert.equal(add.alerts[0][1], "editGame.dateOrderError");
+    assert.equal((await data.loadLocalData()).games.length, 0);
+
+    add.setDate("start", new Date(2024, 0, 2));
+    add.select("Completed", "backlog");
+    add.submit();
+    const [record] = (await data.loadLocalData()).games;
+    assert.equal(record.start_date, "2024-01-02");
+    const edit = gameModal(data, record);
+    edit.select("Backlog", "playing");
+    edit.setDate("end", new Date(2024, 0, 1));
+    edit.submit();
+    assert.equal(edit.alerts[0][1], "editGame.dateOrderError");
+    assert.equal((await data.loadLocalData()).games[0].status, "backlog");
+
+    const replay = gameModal(data, record);
+    replay.select("Backlog", "playing");
+    replay.submit();
+    const [saved] = (await data.loadLocalData()).games;
+    assert.equal(saved.status, "playing");
+    assert.equal(saved.start_date, "2024-01-02");
+    assert.equal(saved.end_date, "2024-01-02");
+});
+
+test("Game modals save automatic dates and preserve manual changes", async () => {
+    const {data} = fixture();
+    const today = statusCommons.localISODate();
+    const add = gameModal(data);
+    add.field("screens.localMode.gameTitle").props.onChangeText("Dates");
+    add.select("editGame.platformDefault", "PC");
+    add.select("editGame.statusDefault", "completed");
+    add.submit();
+    const [record] = (await data.loadLocalData()).games;
+    assert.equal(record.start_date, today);
+    assert.equal(record.end_date, today);
+
+    const edit = gameModal(data, {...record, start_date: "2023-02-01", end_date: undefined});
+    edit.select("Completed", "dropped");
+    const picker = label => findElement(edit.render(), node => node.props?.accessibilityLabel === label);
+    assert.equal(statusCommons.localISODate(picker("editGame.endDateLabel").props.value), today);
+    picker("editGame.startDateLabel").props.onValueChange({}, new Date(2024, 0, 2));
+    picker("editGame.endDateLabel").props.onValueChange({}, new Date(2024, 0, 3));
+    edit.select("Dropped", "completed");
+    edit.submit();
+    const [changed] = (await data.loadLocalData()).games;
+    assert.equal(changed.start_date, "2024-01-02");
+    assert.equal(changed.end_date, "2024-01-03");
+
+    const reopen = gameModal(data, changed);
+    reopen.select("Completed", "dropped");
+    reopen.submit();
+    const [saved] = (await data.loadLocalData()).games;
+    assert.equal(saved.status, "dropped");
+    assert.equal(saved.start_date, changed.start_date);
+    assert.equal(saved.end_date, changed.end_date);
+});
+
+test("Manual local entry attaches a poster and screenshots without a catalog description", async () => {
+    const {data, saved} = fixture();
+    const {render, field, select, submit, params} = gameModal(data);
 
     assert.equal(findElement(render(), node => node.props?.children === "addGame.includeDescription"), undefined);
     field("screens.localMode.gameTitle").props.onChangeText("Local cover test");
@@ -553,12 +656,14 @@ test("Manual local entry attaches a poster and screenshots without a catalog des
     submit();
     const [record] = (await data.loadLocalData()).games;
     assert.equal(record.image_url, undefined);
+    assert.equal(record.start_date, statusCommons.localISODate());
+    assert.equal(record.end_date, undefined);
     assert.deepEqual(await posterFor(data, record.db_id), await photo(6).bytes());
     assert.deepEqual(record.screenshot_urls, []);
     assert.deepEqual(await photosFor(data, record.db_id), [1, 2]);
     assert.equal((await saved()).games[0].about, "");
 
-    params = {game: JSON.stringify({title: "From IGDB", game_id: "igdb-71"})};
+    params.game = JSON.stringify({title: "From IGDB", game_id: "igdb-71"});
     assert.ok(findElement(render(), node => node.type === "photos"));
     assert.ok(findElement(render(), node => node.props?.children === "addGame.includeDescription"));
 });
@@ -869,7 +974,7 @@ test("A local game edit saves by database ID when the catalog ID is empty", asyn
         "@/components/SelectMenu": {},
         "@/hooks/useUserGames": {useUserGames: () => ({updateGame: async (...args) => updates.push(args)})},
         "@/context/GroupsContext": {useGroups: () => ({groups: [], getGroupsForGame: () => [{id: "old-group"}]})},
-        "@/common/StatusCommons": {GAME_STATUSES: [], STATUS_CONFIG: {}},
+        "@/common/StatusCommons": statusCommons,
         "@/common/ProgressSources": {PROGRESS_MODES: []},
     });
     findElement(ModalEdit(), node => node.props?.accessibilityLabel === "editGame.saveA11y").props.onPress();
@@ -905,7 +1010,7 @@ test("Editing a deleted cloud game explains the failure without updating groups"
             groups: [], getGroupsForGame: () => [{id: "old-group"}],
             removeGameFromGroup: () => assert.fail("Changed groups for a deleted game"),
         })},
-        "@/common/StatusCommons": {GAME_STATUSES: [], STATUS_CONFIG: {}},
+        "@/common/StatusCommons": statusCommons,
         "@/common/ProgressSources": {PROGRESS_MODES: []},
     });
     await findElement(ModalEdit(), node => node.props?.accessibilityLabel === "editGame.saveA11y").props.onPress();

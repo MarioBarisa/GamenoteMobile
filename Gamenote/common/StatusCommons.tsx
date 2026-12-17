@@ -36,3 +36,32 @@ export const GAME_STATUSES = [
   'backlog',
     'wishlist',
 ] as const
+
+export function localISODate(date = new Date()) {
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${date.getFullYear()}-${month}-${day}`;
+}
+
+export function gameDate(iso?: string) {
+    if (!iso) return new Date();
+    // Zanemari vrijeme iz cloud zapisa
+    return new Date(`${iso.slice(0, 10)}T00:00:00`);
+}
+
+export const endDateForStatus = (status: string, current?: string) =>
+    (status === 'dropped' || status === 'completed') && !current ? localISODate() : current;
+
+function isWaiting(status?: string) {
+    return status === 'wishlist' || status === 'backlog';
+}
+
+export function startDateForStatus(previous: GameStatus | undefined, next: string, current?: string) {
+    if (isWaiting(next)) return undefined;
+    if (isWaiting(previous) && next === 'playing') return localISODate();
+    return current;
+}
+
+export function endsBeforeStart(start?: string, end?: string) {
+    return !!start && !!end && end.slice(0, 10) < start.slice(0, 10);
+}
