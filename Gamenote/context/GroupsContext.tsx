@@ -14,6 +14,7 @@ type GroupsContextType = {
     gameGroups: GameGroup[];
     isLoading: boolean;
     error: string | null;
+    mutationError: string | null;
     addGroup: (group: Omit<Group, "id" | "created_at"> & Partial<Pick<Group, "id" | "created_at">>, gameIds?: string[]) => Promise<Group | undefined>;
     updateGroup: (groupId: string, payload: Partial<Group>, gameIds?: string[]) => Promise<void>;
     removeGroup: (groupId: string) => Promise<void>;
@@ -35,6 +36,7 @@ function initialGroupState(owner: string | null, isCloud: boolean, revision = 0)
         gameGroups: owner ? [] as GameGroup[] : MOCK_GAME_GROUPS,
         isLoading: Boolean(owner && isCloud),
         error: null as string | null,
+        mutationError: null as string | null,
     };
 }
 
@@ -77,6 +79,7 @@ function useLocalGroups(): GroupsContextType {
     return {
         groups, gameGroups, isLoading: !document && !storageError,
         error: storageError ? "screens.localMode.storageError" : null,
+        mutationError: null,
         addGroup: async (group, gameIds) => ({...await createLocalGroup({name: group.name, type: group.type, rating: group.rating}, gameIds), user_id: LOCAL_USER_ID}),
         updateGroup: async (id, changes, gameIds) => { await updateLocalGroup(id, changes, gameIds); },
         removeGroup: deleteLocalGroup,
@@ -95,7 +98,7 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
     const current = state.owner === owner && state.isCloud === isCloud
         ? state : initialGroupState(owner, isCloud, state.revision + 1);
     if (current !== state) setState(current);
-    const {groups, gameGroups, isLoading, error, revision} = current;
+    const {groups, gameGroups, isLoading, error, mutationError, revision} = current;
 
     const setGroupState = useCallback(<Key extends keyof Omit<typeof state, "owner" | "isCloud" | "revision">>(
         key: Key, action: SetStateAction<(typeof state)[Key]>,
@@ -110,10 +113,8 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
     const setGameGroups = useCallback((action: SetStateAction<GameGroup[]>) => setGroupState("gameGroups", action), [setGroupState]);
     const setIsLoading = useCallback((value: boolean) => setGroupState("isLoading", value), [setGroupState]);
     const setError = useCallback((value: string | null) => setGroupState("error", value), [setGroupState]);
-    const clearMutationError = useCallback(() => {
-        setState(previous => previous.revision === revision && previous.error === "groups.membershipError"
-            ? {...previous, error: null} : previous);
-    }, [revision]);
+    const setMutationError = useCallback((value: string | null) => setGroupState("mutationError", value), [setGroupState]);
+    const clearMutationError = useCallback(() => setMutationError(null), [setMutationError]);
 
     const memberships = useMemberships(groups, gameGroups);
 
@@ -180,7 +181,7 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
             return created;
         } catch (err) {
             console.error('Failed to create group:', err);
-            setError('groups.membershipError');
+            setMutationError('groups.membershipError');
             throw err;
         }
     };
@@ -202,7 +203,7 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
             setGroups((prev) => prev.map((g) => g.id === groupId ? {...g, ...normalized} : g));
         } catch (err) {
             console.error('Failed to update group:', err);
-            setError('groups.membershipError');
+            setMutationError('groups.membershipError');
             throw err;
         }
     };
@@ -230,7 +231,7 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
                 return missing.length ? [...prev, ...missing] : prev;
             });
             console.error('Failed to delete group:', err);
-            setError('groups.membershipError');
+            setMutationError('groups.membershipError');
             throw err;
         }
     };
@@ -290,7 +291,7 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
         } catch (err) {
             setGameGroups(prev => prev.filter(link => link.id !== temporaryId));
             console.error('Failed to add game to group:', err);
-            setError('groups.membershipError');
+            setMutationError('groups.membershipError');
             throw err;
         }
     };
@@ -315,13 +316,13 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
         } catch (err) {
             setGameGroups(prev => [...prev, ...removed.filter(link => !prev.some(item => item.id === link.id))]);
             console.error('Failed to remove game from group:', err);
-            setError('groups.membershipError');
+            setMutationError('groups.membershipError');
             throw err;
         }
     };
 
     return {
-        groups, gameGroups, isLoading, error,
+        groups, gameGroups, isLoading, error, mutationError,
         addGroup, updateGroup, removeGroup,
         addGameToGroup, removeGameFromGroup,
         ...memberships, refreshGroups,

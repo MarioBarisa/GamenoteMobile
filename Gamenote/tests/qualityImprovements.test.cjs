@@ -379,6 +379,37 @@ test("Recap owner is reused for the same generation and rotated only on replacem
     });
 });
 
+test("Recap owner resolves only after durable storage", async () => {
+    const writes = [];
+    let finishWrite;
+    const storage = {
+        getItem: async () => null,
+        setItem: (key, value) => {
+            writes.push({key, value});
+            return new Promise(resolve => { finishWrite = resolve; });
+        },
+    };
+    let settled = false;
+    const pending = recapOwner.loadDurableLocalOwner(storage, "owner-key", 1, () => "new").then(owner => {
+        settled = true;
+        return owner;
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+    assert.deepEqual(writes, [{key: "owner-key", value: JSON.stringify({revision: 1, id: "new"})}]);
+    assert.equal(typeof finishWrite, "function");
+    finishWrite();
+    assert.deepEqual(await pending, {revision: 1, id: "new"});
+    await assert.rejects(recapOwner.loadDurableLocalOwner({
+        getItem: async () => null,
+        setItem: async () => { throw new Error("write failed"); },
+    }, "owner-key", 2, () => "new"), /write failed/);
+    await assert.rejects(recapOwner.loadDurableLocalOwner({
+        getItem: async () => { throw new Error("read failed"); },
+        setItem: async () => {},
+    }, "owner-key", 2, () => "new"), /read failed/);
+});
+
 test("Demo release dates remain readable with calendar formatting", () => {
     for (const item of placeholders.PLACEHOLDER_GAMES) {
         assert.ok(format.formatCalendarDate(item.releaseDate, "en").includes(item.releaseDate.slice(0, 4)), item.title);
@@ -428,6 +459,13 @@ function mountRecentHook(storage, initialOwner = "owner") {
     };
 }
 
+async function waitForLength(items, count) {
+    for (let attempt = 0; attempt < 50 && items.length < count; attempt++) {
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(items.length, count);
+}
+
 test("Recent searches merge early changes only after hydration and retry failed reads", async () => {
     const reads = [];
     const writes = [];
@@ -439,12 +477,13 @@ test("Recent searches merge early changes only after hydration and retry failed 
     const mounted = mountRecentHook(storage);
     const initial = mounted.render();
     initial.save("Doom");
+    await waitForLength(reads, 1);
     assert.equal(writes.length, 0);
     reads[0].reject(new Error("offline"));
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(writes.length, 0);
     mounted.render().save("Halo");
-    assert.equal(reads.length, 2);
+    await waitForLength(reads, 2);
     assert.equal(writes.length, 0);
     reads[1].resolve(JSON.stringify(["Zelda", "Halo"]));
     await new Promise(resolve => setImmediate(resolve));
@@ -465,6 +504,7 @@ test("Recent searches finish pending owner writes after unmount without partial 
     mounted.render().save("Doom");
     mounted.unmount();
     assert.equal(writes.length, 0);
+    await waitForLength(reads, 1);
     reads[0].resolve(JSON.stringify(["Zelda", "Halo"]));
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(writes.length, 1);
@@ -486,11 +526,49 @@ test("Recent searches preserve optimistic changes across an A-B-A owner change",
     mounted.render("A");
     mounted.render().save("Doom");
     assert.equal(writes.length, 0);
+    await waitForLength(reads, 2);
     reads[0].resolve(JSON.stringify(["Zelda"]));
     reads[1].resolve(null);
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(mounted.render().items, ["Doom", "Zelda"]);
     assert.deepEqual(JSON.parse(writes[0].value), ["Doom", "Zelda"]);
+});
+
+test("Recent searches hydrate after earlier owner writes finish", async () => {
+    const reads = [];
+    const writes = [];
+    const storage = {
+        getItem: key => new Promise(resolve => reads.push({key, resolve})),
+        setItem: (key, value) => new Promise(resolve => writes.push({key, value, resolve})),
+        removeItem: async () => {},
+    };
+    const mounted = mountRecentHook(storage, "A");
+    mounted.render();
+    await waitForLength(reads, 1);
+    reads[0].resolve(JSON.stringify(["Zelda"]));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(mounted.render().items, ["Zelda"]);
+    mounted.render().save("Doom");
+    mounted.render().save("Halo");
+    await waitForLength(writes, 1);
+    mounted.render("B");
+    mounted.render("A");
+    mounted.render().save("Quake");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reads.length, 1);
+    writes[0].resolve();
+    await waitForLength(writes, 2);
+    assert.equal(reads.length, 1);
+    writes[1].resolve();
+    await waitForLength(reads, 3);
+    const readB = reads.find(read => read.key === "gamenote.recentSearches.B");
+    const readA = reads.find((read, index) => index > 0 && read.key === "gamenote.recentSearches.A");
+    readB.resolve(null);
+    readA.resolve(JSON.stringify(["Halo", "Doom", "Zelda"]));
+    await waitForLength(writes, 3);
+    assert.deepEqual(JSON.parse(writes[2].value), ["Quake", "Halo", "Doom", "Zelda"]);
+    assert.deepEqual(mounted.render().items, ["Quake", "Halo", "Doom", "Zelda"]);
+    writes[2].resolve();
 });
 
 function mountGroups(api) {
@@ -552,11 +630,12 @@ test("Group rollback preserves refreshed records and successful retries clear on
     let links = [link("link-a", "A"), link("link-b", "B")];
     let readError = null;
     let deleteImpl = async () => {};
+    let createImpl = async data => ({...data, id: "D", created_at: "2026-01-01"});
     const api = {
         listGroups: async () => { if (readError) throw readError; return collections; },
         listMemberships: async () => { if (readError) throw readError; return links; },
         deleteGroup: (...args) => deleteImpl(...args),
-        createGroup: async data => ({...data, id: "D", created_at: "2026-01-01"}),
+        createGroup: (...args) => createImpl(...args),
     };
     const render = mountGroups(api);
     let value = render();
@@ -575,20 +654,28 @@ test("Group rollback preserves refreshed records and successful retries clear on
     assert.deepEqual(value.groups.map(item => item.id), ["A", "B", "C"]);
     assert.equal(value.groups[0].name, "New A");
     assert.deepEqual(value.gameGroups.map(item => item.id).sort(), ["link-a", "link-b", "link-c"]);
-    assert.equal(value.error, "groups.membershipError");
+    assert.equal(value.error, null);
+    assert.equal(value.mutationError, "groups.membershipError");
     deleteImpl = async () => {};
     await value.removeGroup("A");
     value = render();
-    assert.equal(value.error, null);
+    assert.equal(value.mutationError, null);
     assert.deepEqual(value.groups.map(item => item.id), ["B", "C"]);
     readError = new Error("read failed");
     await value.refreshGroups();
     value = render();
     assert.equal(value.error, "groups.loadError");
+    createImpl = async () => { throw new Error("create failed"); };
+    await assert.rejects(value.addGroup({name: "D", type: "collection", rating: null}), /create failed/);
+    value = render();
+    assert.equal(value.error, "groups.loadError");
+    assert.equal(value.mutationError, "groups.membershipError");
     readError = null;
+    createImpl = async data => ({...data, id: "D", created_at: "2026-01-01"});
     await value.addGroup({name: "D", type: "collection", rating: null});
     value = render();
     assert.equal(value.error, "groups.loadError");
+    assert.equal(value.mutationError, null);
 });
 
 test("Account partial save reports successes and preserves failed input for retry", async () => {

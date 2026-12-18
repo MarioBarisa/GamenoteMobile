@@ -70,7 +70,7 @@ export default function GroupDetail() {
         searchBarRef.current?.clearText();
     };
     const loading = groupsLoading || gamesLoading;
-    const loadError = groupsError === "groups.membershipError" ? gamesError : groupsError || gamesError;
+    const loadError = groupsError || gamesError;
     const retry = () => { void Promise.allSettled([refreshGames(), refreshGroups()]); };
     const errorBanner = loadError ? <View style={{alignItems: "center", padding: 16, gap: 8}}>
         <Text accessibilityRole="alert" style={{color: t.destructive, textAlign: "center"}}>{tr("groups.loadError")}</Text>

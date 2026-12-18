@@ -1,5 +1,10 @@
 export type LocalOwner = {revision: number; id: string};
 
+type OwnerStorage = {
+    getItem: (key: string) => Promise<string | null>;
+    setItem: (key: string, value: string) => Promise<void>;
+};
+
 export function resolveLocalOwner(saved: string | null, revision: number, createId: () => string) {
     if (!revision) {
         if (!saved) return {owner: {revision, id: "local"}, persist: false};
@@ -22,4 +27,11 @@ export function resolveLocalOwner(saved: string | null, revision: number, create
         } catch {}
     }
     return {owner: {revision, id: createId()}, persist: true};
+}
+
+export async function loadDurableLocalOwner(storage: OwnerStorage, key: string, revision: number, createId: () => string) {
+    const saved = await storage.getItem(key);
+    const resolved = resolveLocalOwner(saved, revision, createId);
+    if (resolved.persist) await storage.setItem(key, JSON.stringify(resolved.owner));
+    return resolved.owner;
 }

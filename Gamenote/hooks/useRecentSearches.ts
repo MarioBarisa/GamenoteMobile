@@ -54,7 +54,8 @@ export function useRecentSearches(owner: string) {
     const hydrate = useCallback((currentOwner: string, storageKey: string) => {
         const existing = hydrations.current.get(currentOwner);
         if (existing) return existing;
-        const request: Promise<void> = AsyncStorage.getItem(storageKey).then(saved => {
+        const read = writes.current.catch(() => {}).then(() => AsyncStorage.getItem(storageKey));
+        const request: Promise<void> = read.then(saved => {
             const changes = pending.current.filter(item => item.owner === currentOwner);
             const nextItems = replayQueries(saved, changes.map(item => item.change));
             pending.current = pending.current.filter(item => item.owner !== currentOwner);

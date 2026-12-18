@@ -10,7 +10,7 @@ import {activeRecapYear} from "@/services/recap/model";
 import {editionKey, fetchRecap, type Source} from "@/services/recap/source";
 import {supabase} from "@/services/supabase";
 import {localUuid} from "@/services/localData";
-import {resolveLocalOwner, type LocalOwner} from "@/services/recap/owner";
+import {loadDurableLocalOwner, type LocalOwner} from "@/services/recap/owner";
 
 const preview = __DEV__ && process.env.EXPO_PUBLIC_RECAP_DEV_PREVIEW === "true";
 const RecapContext = createContext<{
@@ -57,19 +57,9 @@ function useLocalOwner(revision: number) {
     useEffect(() => {
         const key = "gamenote.recap.localOwner";
         let active = true;
-        AsyncStorage.getItem(key).then(saved => {
-            if (!active) return;
-            const resolved = resolveLocalOwner(saved, revision, localUuid);
-            if (!resolved.persist) {
-                setOwner(resolved.owner);
-                return;
-            }
-            void AsyncStorage.setItem(key, JSON.stringify(resolved.owner)).catch(() => {}).then(() => {
-                if (active) setOwner(resolved.owner);
-            });
-        }).catch(() => {
-            if (active) setOwner({revision, id: revision ? localUuid() : "local"});
-        });
+        void loadDurableLocalOwner(AsyncStorage, key, revision, localUuid).then(resolved => {
+            if (active) setOwner(resolved);
+        }).catch(() => {});
         return () => { active = false; };
     }, [revision]);
     return owner?.revision === revision ? owner.id : null;

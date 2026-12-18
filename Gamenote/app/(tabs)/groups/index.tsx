@@ -25,7 +25,7 @@ export default function GroupsIndex() {
     };
     const {games, refresh: refreshGames, isLoading: isLoadingGames, error: gamesError} = useUserGames();
     const gamesMap = useMemo(() => indexGamesById(games), [games]);
-    const loadError = groupsError === "groups.membershipError" ? gamesError : groupsError || gamesError;
+    const loadError = groupsError || gamesError;
     const retry = () => {
         void Promise.allSettled([refreshGames(), refreshGroups()]);
     };
