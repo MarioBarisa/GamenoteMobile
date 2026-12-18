@@ -322,7 +322,7 @@ export default function AddGameModal() {
                         <Pressable accessibilityRole="button" disabled={editorsLocked} accessibilityLabel={tr("editGame.removeStartDate")} onPress={() => changeDate("start_date")} hitSlop={8} style={styles.iconButton}>
                             <SymbolView name="minus.circle" style={{width: 22, height: 22}} tintColor={t.secondaryText}/>
                         </Pressable>
-                    </> : <Pressable accessibilityRole="button" accessibilityLabel={validationLabel(tr('editGame.addDate'), errors.dates, tr)} onPress={() => changeDate("start_date", localISODate())} style={styles.iconButton}>
+                    </> : <Pressable accessibilityRole="button" disabled={editorsLocked} accessibilityLabel={validationLabel(tr('editGame.addDate'), errors.dates, tr)} onPress={() => changeDate("start_date", localISODate())} style={styles.iconButton}>
                         <SymbolView name="plus.circle" style={{width: 20, height: 20}} tintColor={t.accent}/>
                         <Text style={{color: t.accent}}>{tr('editGame.addDate')}</Text>
                     </Pressable>}
@@ -335,7 +335,7 @@ export default function AddGameModal() {
                         <Pressable accessibilityRole="button" disabled={editorsLocked} accessibilityLabel={tr("editGame.removeEndDate")} onPress={() => changeDate("end_date")} hitSlop={8} style={styles.iconButton}>
                             <SymbolView name="minus.circle" style={{width: 22, height: 22}} tintColor={t.secondaryText}/>
                         </Pressable>
-                    </> : <Pressable accessibilityRole="button" accessibilityLabel={validationLabel(tr('editGame.addDate'), errors.dates, tr)} onPress={() => changeDate("end_date", localISODate())} style={styles.iconButton}>
+                    </> : <Pressable accessibilityRole="button" disabled={editorsLocked} accessibilityLabel={validationLabel(tr('editGame.addDate'), errors.dates, tr)} onPress={() => changeDate("end_date", localISODate())} style={styles.iconButton}>
                         <SymbolView name="plus.circle" style={{width: 20, height: 20}} tintColor={t.accent}/>
                         <Text style={{color: t.accent}}>{tr('editGame.addDate')}</Text>
                     </Pressable>}

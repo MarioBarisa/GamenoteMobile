@@ -132,8 +132,11 @@ export default function SearchIndex() {
     }, []);
     const retrySearch = useCallback(() => {
         if (visibleIsSearching) return;
+        if (submittedSearch.current) {
+            submittedSearch.current = {...submittedSearch.current, attempt: retryAttempt + 1};
+        }
         setRetryAttempt(attempt => attempt + 1);
-    }, [visibleIsSearching]);
+    }, [retryAttempt, visibleIsSearching]);
     const openRecord = useCallback((record: Game) => {
         router.push({pathname: "/(tabs)/search/details", params: {game: JSON.stringify(record)}});
     }, [router]);

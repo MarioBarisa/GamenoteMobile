@@ -417,7 +417,7 @@ function localSettings(mode, data = {}, backup = {}) {
         "@/constants/layout": {screenContent: {}},
         react: {
             useState: value => [value, () => {}], useCallback: callback => callback,
-            useRef: current => ({current}), useEffect: effect => { unmount = effect(); },
+            useRef: current => ({current}), useEffect: effect => { unmount = effect(); }, useLayoutEffect: effect => { effect(); },
         },
         "react/jsx-runtime": {jsx: element, jsxs: element},
         "react-native": {
@@ -998,6 +998,7 @@ test("Search hides results from the previous profile before the new catalog resp
     let hookIndex = 0;
     const hooks = [];
     const saves = [];
+    let localAttempts = 0;
     const element = (type, props) => ({type, props});
     const {default: Search} = load("app/(tabs)/search/index.tsx", {
         react: {
@@ -1035,7 +1036,11 @@ test("Search hides results from the previous profile before the new catalog resp
         "@/context/settings": {useSettings: () => ({compactCards: false})},
         "@/hooks/useUserGames": {useUserGames: () => ({games: []})},
         "@/services/gamesApi": {searchGames: async () => ({results: [{id: 42}]})},
-        "@/services/igdbApi": {searchIgdbGames: async () => ({results: [{id: "igdb-42"}]})},
+        "@/services/igdbApi": {searchIgdbGames: async () => {
+            localAttempts++;
+            if (localAttempts === 1) throw new Error("offline");
+            return {results: [{id: "igdb-42"}]};
+        }},
     });
     const render = () => { hookIndex = 0; return Search(); };
     const catalog = () => findElement(render(), item => item.type === "catalog").props.data;
@@ -1059,11 +1064,22 @@ test("Search hides results from the previous profile before the new catalog resp
     assert.equal(effect(), undefined);
     focused = true;
     render();
+    findElement(render(), item => item.type === "header").props.options.headerSearchBarOptions.onSearchButtonPress();
     const stopLocal = effect();
     context.mock.timers.tick(400);
-    await Promise.resolve();
-    assert.deepEqual(catalog(), [{id: "igdb-42"}]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(catalog(), []);
     stopLocal();
+    const listHeader = findElement(render(), item => item.type === "catalog").props.ListHeaderComponent;
+    const retry = findElement(listHeader, node => node.props?.onPress && findElement(node, child => child.props?.children === "search.retry"));
+    retry.props.onPress();
+    render();
+    const stopRetry = effect();
+    context.mock.timers.tick(400);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(catalog(), [{id: "igdb-42"}]);
+    assert.deepEqual(saves, ["game", "game"]);
+    stopRetry();
     assert.equal(effect(), undefined);
 });
 

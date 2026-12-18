@@ -1,7 +1,7 @@
 import {usePhotoPicker} from "@/hooks/usePhotoPicker";
 import {useLocalAvatar} from "@/hooks/useLocalScreenshots";
 import type {Photo} from "@/services/localDatabase";
-import {useCallback, useEffect, useRef, useState, type ReactNode} from "react";
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from "react";
 import {screenContent} from "@/constants/layout";
 import {ScreenScrollView, ScreenViewport} from "@/components/ScreenViewport";
 import {ActivityIndicator, Alert, AppState, Pressable, StyleSheet, Switch, Text, View} from "react-native";
@@ -126,17 +126,29 @@ export default function LocalModeSettings() {
     const [platformError, setPlatformError] = useState<string>();
     const [showCredentials, setShowCredentials] = useState(false);
     const [deleting, setDeleting] = useState(false);
+    const platformRef = useRef(platform);
+    const colorRef = useRef(color);
+    const trackerRef = useRef(tracker);
+    const trackerColorRef = useRef(trackerColor);
+    useLayoutEffect(() => {
+        platformRef.current = platform;
+        colorRef.current = color;
+        trackerRef.current = tracker;
+        trackerColorRef.current = trackerColor;
+    }, [platform, color, tracker, trackerColor]);
     const pendingColor = useRef<{tracker: boolean; name: string; value: string; timer: ReturnType<typeof setTimeout>} | null>(null);
     useUnsavedChanges(Boolean(platform.trim() || tracker.trim() || color !== DEFAULT_COLOR || trackerColor !== DEFAULT_COLOR), deleting || !!backup);
 
     async function updateTracker(removeKey?: string) {
+        const draft = tracker;
+        const selectedColor = trackerColor;
         setTrackerError(undefined);
         try {
             if (removeKey) await removeLocalTracker(removeKey);
             else {
-                await addLocalTracker(tracker, trackerColor);
-                setTrackerColor(DEFAULT_COLOR);
-                setTracker("");
+                await addLocalTracker(draft, selectedColor);
+                if (trackerColorRef.current === selectedColor) setTrackerColor(DEFAULT_COLOR);
+                if (trackerRef.current === draft) setTracker("");
             }
         } catch (error) {
             const message = error instanceof Error ? error.message : "";
@@ -146,15 +158,16 @@ export default function LocalModeSettings() {
     }
 
     async function runBackup(action: "export" | "import") {
+        const drafts = {platform, color, tracker, trackerColor};
         setBackup(action);
         try {
             if (await flushColor() === false) return;
             if (action === "export") await exportBackup();
             else if (await importBackup(confirmImport)) {
-                setPlatform("");
-                setTracker("");
-                setColor(DEFAULT_COLOR);
-                setTrackerColor(DEFAULT_COLOR);
+                if (platformRef.current === drafts.platform) setPlatform("");
+                if (trackerRef.current === drafts.tracker) setTracker("");
+                if (colorRef.current === drafts.color) setColor(DEFAULT_COLOR);
+                if (trackerColorRef.current === drafts.trackerColor) setTrackerColor(DEFAULT_COLOR);
                 setPlatformError(undefined);
                 setTrackerError(undefined);
                 Alert.alert(t("screens.localMode.importSuccess"));
@@ -219,29 +232,32 @@ export default function LocalModeSettings() {
     }
 
     function addPlatform() {
-        const name = platform.trim();
+        const draft = platform;
+        const selectedColor = color;
+        const name = draft.trim();
         if (!name) return;
         void updatePlatforms(platforms => {
             if ([...LOCAL_PLATFORMS, ...platforms].some(entry => entry.toLowerCase() === name.toLowerCase())) {
                 throw new Error("platformExists");
             }
             return [...platforms, name];
-        }, {name, value: color}).then(result => {
+        }, {name, value: selectedColor}).then(result => {
             if (!result) return;
-            setPlatform("");
-            setColor(DEFAULT_COLOR);
+            if (platformRef.current === draft) setPlatform("");
+            if (colorRef.current === selectedColor) setColor(DEFAULT_COLOR);
         });
     }
 
     async function eraseProfile() {
+        const drafts = {platform, color, tracker, trackerColor};
         setDeleting(true);
         try {
             void flushColor();
             await eraseLocalProfile();
-            setPlatform("");
-            setTracker("");
-            setColor(DEFAULT_COLOR);
-            setTrackerColor(DEFAULT_COLOR);
+            if (platformRef.current === drafts.platform) setPlatform("");
+            if (trackerRef.current === drafts.tracker) setTracker("");
+            if (colorRef.current === drafts.color) setColor(DEFAULT_COLOR);
+            if (trackerColorRef.current === drafts.trackerColor) setTrackerColor(DEFAULT_COLOR);
             setTrackerError(undefined);
             setPlatformError(undefined);
         } catch {

@@ -17,6 +17,13 @@ function load(path, imports = {}) {
     return module.exports;
 }
 
+function findNode(node, matches) {
+    if (!node || typeof node !== "object") return undefined;
+    if (Array.isArray(node)) return node.map(child => findNode(child, matches)).find(Boolean);
+    if (matches(node)) return node;
+    return findNode(node.props?.children, matches);
+}
+
 const status = load("common/StatusCommons.tsx", {});
 const progress = load("common/ProgressSources.tsx", {});
 const forms = load("utils/gameForm.ts", {
@@ -33,6 +40,7 @@ const recent = load("hooks/useRecentSearches.ts", {
 const totp = load("utils/totpCode.ts", {});
 const format = load("utils/format.ts", {"@/common/StatusCommons": status});
 const recap = load("services/recap/model.ts", {});
+const recapOwner = load("services/recap/owner.ts", {});
 const placeholders = load("constants/PLACEHOLDER_GAMES.ts", {});
 
 const dateState = (start_date, end_date, startOrigin = "empty", endOrigin = "empty") => ({
@@ -358,6 +366,19 @@ test("Unsupported cloud recap stories are ignored instead of requesting removed 
     assert.deepEqual(stories.map(item => item.kind), ["gem"]);
 });
 
+test("Recap owner is reused for the same generation and rotated only on replacement", () => {
+    const saved = JSON.stringify({revision: 1, id: "owner-a"});
+    assert.deepEqual(recapOwner.resolveLocalOwner(saved, 1, () => "new"), {
+        owner: {revision: 1, id: "owner-a"}, persist: false,
+    });
+    assert.deepEqual(recapOwner.resolveLocalOwner(saved, 2, () => "new"), {
+        owner: {revision: 2, id: "new"}, persist: true,
+    });
+    assert.deepEqual(recapOwner.resolveLocalOwner("legacy-owner", 0, () => "new"), {
+        owner: {revision: 0, id: "legacy-owner"}, persist: false,
+    });
+});
+
 test("Demo release dates remain readable with calendar formatting", () => {
     for (const item of placeholders.PLACEHOLDER_GAMES) {
         assert.ok(format.formatCalendarDate(item.releaseDate, "en").includes(item.releaseDate.slice(0, 4)), item.title);
@@ -449,6 +470,27 @@ test("Recent searches finish pending owner writes after unmount without partial 
     assert.equal(writes.length, 1);
     assert.equal(writes[0].key, "gamenote.recentSearches.old-owner");
     assert.deepEqual(JSON.parse(writes[0].value), ["Doom", "Zelda", "Halo"]);
+});
+
+test("Recent searches preserve optimistic changes across an A-B-A owner change", async () => {
+    const reads = [];
+    const writes = [];
+    const storage = {
+        getItem: key => new Promise(resolve => reads.push({key, resolve})),
+        setItem: async (key, value) => { writes.push({key, value}); },
+        removeItem: async () => {},
+    };
+    const mounted = mountRecentHook(storage, "A");
+    mounted.render();
+    mounted.render("B");
+    mounted.render("A");
+    mounted.render().save("Doom");
+    assert.equal(writes.length, 0);
+    reads[0].resolve(JSON.stringify(["Zelda"]));
+    reads[1].resolve(null);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(mounted.render().items, ["Doom", "Zelda"]);
+    assert.deepEqual(JSON.parse(writes[0].value), ["Doom", "Zelda"]);
 });
 
 function mountGroups(api) {
@@ -547,4 +589,67 @@ test("Group rollback preserves refreshed records and successful retries clear on
     await value.addGroup({name: "D", type: "collection", rating: null});
     value = render();
     assert.equal(value.error, "groups.loadError");
+});
+
+test("Account partial save reports successes and preserves failed input for retry", async () => {
+    const hooks = [];
+    const alerts = [];
+    let index = 0;
+    let closed = false;
+    let allowed = false;
+    const element = (type, props) => ({type, props});
+    const auth = {
+        user: {email: "user@example.com"}, username: "old", avatarUrl: null, totpFactors: [],
+        updateAvatar: async () => ({success: false}),
+        updateUsername: async () => ({success: true}),
+        updatePassword: async () => ({success: true}),
+    };
+    const {default: ManageAccount} = load("app/(modals)/manageAccountModal.tsx", {
+        react: {
+            useState: initial => {
+                const i = index++;
+                const slot = hooks[i] ??= {value: initial};
+                return [slot.value, update => { slot.value = typeof update === "function" ? update(slot.value) : update; }];
+            },
+            useRef: initial => {
+                const i = index++;
+                return hooks[i] ??= {current: initial};
+            },
+            useEffect() {},
+        },
+        "react/jsx-runtime": {Fragment: "fragment", jsx: element, jsxs: element},
+        "react-native": {
+            ActivityIndicator: "busy", Alert: {alert: (...args) => alerts.push(args)}, Keyboard: {dismiss() {}},
+            Pressable: "pressable", ScrollView: "scroll", StyleSheet: {create: value => value}, Text: "text",
+            TextInput: "input", View: "view",
+        },
+        "expo-image": {Image: "image"}, "expo-symbols": {SymbolView: "symbol"},
+        "expo-haptics": {NotificationFeedbackType: {Success: "success"}, notificationAsync: async () => {}},
+        "expo-router": {Stack: {Screen: "stack"}, useRouter: () => ({back() { closed = true; }, push() {}})},
+        "react-i18next": {useTranslation: () => ({t: key => key})},
+        "@/context/auth": {useAuth: () => auth},
+        "@/context/settings": {useSettings: () => ({vibrationsEnabled: false})},
+        "@/context/theme": {useTheme: () => ({theme: "light", themeColors: {}})},
+        "@/components/PasswordInput": {__esModule: true, default: "password"},
+        "@/components/AccountModal": {ModalText: "message"},
+        "@/constants/theme": {ACCOUNT_SECURED_COLOR: "green"},
+        "@/constants/layout": {screenContent: {}},
+        "@/hooks/useUnsavedChanges": {useUnsavedChanges: () => () => { allowed = true; }},
+    });
+    const render = () => { index = 0; return ManageAccount(); };
+    const input = placeholder => findNode(render(), node => node.props?.placeholder === placeholder);
+    input("profile.manageAccountAvatarUrlPlaceholder").props.onChangeText("https://images.example/avatar.png");
+    input("profile.manageAccountUsernamePlaceholder").props.onChangeText("new");
+    input("profile.manageAccountPasswordPlaceholder").props.onChangeText("new-password");
+    input("profile.manageAccountPasswordConfirmLabel").props.onChangeText("new-password");
+    input("mfa.currentPassword").props.onChangeText("old-password");
+    const save = findNode(render(), node => node.props?.accessibilityLabel === "common.saveChanges");
+    await save.props.onPress();
+    assert.equal(closed, false);
+    assert.equal(allowed, false);
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0][1], "profile.manageAccountUsernameSaved\nprofile.manageAccountPasswordSaved");
+    assert.equal(input("profile.manageAccountAvatarUrlPlaceholder").props.value, "https://images.example/avatar.png");
+    assert.equal(input("profile.manageAccountPasswordPlaceholder").props.value, "");
+    assert.ok(findNode(render(), node => node.props?.children === "profile.manageAccountSaveError"));
 });

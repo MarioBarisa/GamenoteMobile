@@ -87,24 +87,31 @@ export default function ManageAccountModal() {
         setPasswordError("");
         const attempt = ++passwordAttempt.current;
         let succeeded = true;
+        const results: string[] = [];
         try {
             if (avatarInputUrl.trim()) {
                 const result = await updateAvatar(avatarInputUrl.trim());
-                if (result.success) setAvatarInputUrl('');
-                else {
+                if (result.success) {
+                    results.push(tr("profile.manageAccountAvatarSaved"));
+                    setAvatarInputUrl('');
+                } else {
                     succeeded = false;
                     setPasswordError("profile.manageAccountSaveError");
                 }
             }
             if (newUsername.trim() && newUsername.trim() !== username) {
                 const result = await updateUsername(newUsername.trim());
-                if (!result.success) {
+                if (result.success) results.push(tr("profile.manageAccountUsernameSaved"));
+                else {
                     succeeded = false;
                     setPasswordError("profile.manageAccountSaveError");
                 }
             }
             if (passwordAttempt.current !== attempt) return;
-            if ((newPassword || confirmPassword) && !await savePassword(attempt)) succeeded = false;
+            if (newPassword || confirmPassword) {
+                if (await savePassword(attempt)) results.push(tr("profile.manageAccountPasswordSaved"));
+                else succeeded = false;
+            }
         } catch {
             succeeded = false;
             if (passwordAttempt.current === attempt) setPasswordError("profile.manageAccountSaveError");
@@ -118,6 +125,8 @@ export default function ManageAccountModal() {
             if (vibrationsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
             allowClose();
             router.back();
+        } else if (results.length > 0 && passwordAttempt.current === attempt) {
+            Alert.alert('', results.join('\n'));
         }
     };
 

@@ -83,6 +83,7 @@ export function useRecentSearches(owner: string) {
     }, []);
 
     useEffect(() => {
+        loadedOwner.current = null;
         void hydrate(owner, key).catch(() => {});
     }, [hydrate, key, owner]);
 
