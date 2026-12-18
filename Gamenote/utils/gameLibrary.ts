@@ -12,7 +12,13 @@ export const SORT_OPTIONS = [
 ] as const;
 
 export type SortOption = typeof SORT_OPTIONS[number];
-export type LibraryFilter = "top_rated" | "high_rated" | "completed" | "playing" | "paused" | "dropped" | "backlog" | "wishlist";
+export const LIBRARY_FILTERS = ["top_rated", "high_rated", "completed", "playing", "paused", "dropped", "backlog", "wishlist"] as const;
+export type LibraryFilter = typeof LIBRARY_FILTERS[number];
+
+export function parseLibraryFilter(value: unknown): LibraryFilter | null | undefined {
+    if (value === "all") return null;
+    return typeof value === "string" && LIBRARY_FILTERS.includes(value as LibraryFilter) ? value as LibraryFilter : undefined;
+}
 
 export function normalizeGameTitle(value: string) {
     return value
@@ -103,19 +109,37 @@ export function sortGames(games: Game[], sort: SortOption, locale: string) {
 
 export function indexGamesById(games: Game[]) {
     const map = new Map<string, Game>();
-    const ambiguous = new Set<string>();
+    const primaryIds = new Set<string>();
     for (const game of games) {
-        if (game.db_id) map.set(game.db_id, game);
-        if (!game.game_id || ambiguous.has(game.game_id)) continue;
-        const existing = map.get(game.game_id);
+        if (!game.db_id) continue;
+        map.set(game.db_id, game);
+        primaryIds.add(game.db_id);
+    }
+    const ambiguous = new Set<string>();
+    const aliases = new Map<string, Game>();
+    for (const game of games) {
+        if (!game.game_id || primaryIds.has(game.game_id) || ambiguous.has(game.game_id)) continue;
+        const existing = aliases.get(game.game_id);
         if (existing && existing !== game) {
-            map.delete(game.game_id);
+            aliases.delete(game.game_id);
             ambiguous.add(game.game_id);
         } else if (!existing) {
-            map.set(game.game_id, game);
+            aliases.set(game.game_id, game);
         }
     }
+    for (const [id, game] of aliases) map.set(id, game);
     return map;
+}
+
+export function selectDetailsGame(games: Game[], parsed: Game | null, local: boolean) {
+    if (!parsed) return null;
+    if (parsed.db_id !== undefined) {
+        return games.find(entry => entry.db_id === parsed.db_id) ?? (local ? null : parsed);
+    }
+    if (parsed.game_id !== undefined) {
+        return games.find(entry => entry.game_id === parsed.game_id) ?? parsed;
+    }
+    return parsed;
 }
 
 export function groupGamesByCatalog(games: Game[], source: string) {

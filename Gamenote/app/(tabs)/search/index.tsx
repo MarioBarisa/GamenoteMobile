@@ -21,6 +21,7 @@ import type {SearchBarCommands} from "react-native-screens";
 import {useRecentSearches} from "@/hooks/useRecentSearches";
 import {gameMatchesTitle, groupGamesByCatalog, normalizeGameTitle, sortGames} from "@/utils/gameLibrary";
 import type {Game} from "@/common/Game";
+import OwnedGameChooser from "@/components/OwnedGameChooser";
 
 function CatalogRow({game, local, dark, colors: c, platforms, onPress}: {
     game: any; local: boolean; dark: boolean; colors: typeof colors.light; platforms: string[]; onPress: () => void;
@@ -59,12 +60,15 @@ export default function SearchIndex() {
     const [userGamenotesOnly, setUserGamenotesOnly] = useState(true);
     const [catalog, setCatalog] = useState<{key: string; attempt: number; results: any[]; failed: boolean} | null>(null);
     const [retryAttempt, setRetryAttempt] = useState(0);
+    const [ownedChoices, setOwnedChoices] = useState<Game[] | null>(null);
     const {games, deleteGame, refresh, isLoading, error} = useUserGames();
     const {loggedIn, user} = useAuth();
     const {activeSource, igdbConfigured, resetRevision} = useLocalMode();
     const local = activeSource === "local";
     const searchBarRef = useRef<SearchBarCommands | null>(null);
-    const recent = useRecentSearches(`${activeSource}:${user?.id ?? "guest"}:${local ? "igdb" : "rawg"}:${resetRevision}`);
+    const submittedSearch = useRef<{key: string; attempt: number; query: string} | null>(null);
+    const recent = useRecentSearches(`${activeSource}:${user?.id ?? "guest"}:${local ? "igdb" : "rawg"}:${local ? resetRevision : 0}`);
+    const saveRecent = recent.save;
     const router = useRouter();
     const {t: tr, i18n} = useTranslation();
     const {theme} = useTheme();
@@ -92,7 +96,7 @@ export default function SearchIndex() {
 
     const hasQuery = Boolean(search.trim());
     const catalogKey = hasQuery && !showMyGamesOnly && !missingCredentials
-        ? `${activeSource}:${user?.id ?? "guest"}:${resetRevision}:${search.trim()}` : null;
+        ? `${activeSource}:${user?.id ?? "guest"}:${local ? resetRevision : 0}:${search.trim()}` : null;
     const visibleCatalog = catalog?.key === catalogKey && catalog.attempt === retryAttempt ? catalog : null;
     const visibleRawgResults = visibleCatalog?.results ?? [];
     const visibleIsSearching = catalogKey !== null && visibleCatalog === null;
@@ -100,19 +104,29 @@ export default function SearchIndex() {
 
     useEffect(() => {
         if (!focused || !catalogKey || hasSuccessfulSearch) return;
+        if (submittedSearch.current && submittedSearch.current.key !== catalogKey) submittedSearch.current = null;
         const controller = new AbortController();
         const timer = setTimeout(async () => {
             try {
                 const data = local ? await searchIgdbGames(search, controller.signal) : await searchGames(search, 1, controller.signal);
-                if (!controller.signal.aborted) setCatalog({key: catalogKey, attempt: retryAttempt, results: data.results ?? [], failed: false});
+                if (!controller.signal.aborted) {
+                    const results = data.results ?? [];
+                    const submitted = submittedSearch.current;
+                    if (submitted?.key === catalogKey && submitted.attempt === retryAttempt && submitted.query === search) {
+                        if (results.length > 0) saveRecent(submitted.query);
+                        submittedSearch.current = null;
+                    }
+                    setCatalog({key: catalogKey, attempt: retryAttempt, results, failed: false});
+                }
             } catch {
                 if (!controller.signal.aborted) setCatalog({key: catalogKey, attempt: retryAttempt, results: [], failed: true});
             }
         }, 400);
         return () => { controller.abort(); clearTimeout(timer); };
-    }, [focused, catalogKey, search, local, hasSuccessfulSearch, retryAttempt]);
+    }, [focused, catalogKey, search, local, hasSuccessfulSearch, retryAttempt, saveRecent]);
 
     const changeSearch = useCallback((value: string) => {
+        submittedSearch.current = null;
         setSearch(value);
         setRetryAttempt(0);
     }, []);
@@ -124,13 +138,10 @@ export default function SearchIndex() {
         router.push({pathname: "/(tabs)/search/details", params: {game: JSON.stringify(record)}});
     }, [router]);
     const openCatalogGame = useCallback((rawg: any) => {
-        if (search.trim() && hasSuccessfulSearch && visibleRawgResults.length > 0) recent.save(search);
+        if (search.trim() && hasSuccessfulSearch && visibleRawgResults.length > 0) saveRecent(search);
         const matches = libraryIndex.get(String(rawg.id)) ?? [];
         if (matches.length > 1) {
-            Alert.alert(tr("search.chooseRecord"), undefined, [
-                ...matches.map(record => ({text: `${record.title}${record.platform ? ` · ${record.platform}` : ""}`, onPress: () => openRecord(record)})),
-                {text: tr("common.cancel"), style: "cancel"},
-            ]);
+            setOwnedChoices(matches);
             return;
         }
         if (matches.length === 1) {
@@ -138,7 +149,7 @@ export default function SearchIndex() {
             return;
         }
         router.push({pathname: "/search/rawg-details", params: {game: JSON.stringify(rawg)}});
-    }, [hasSuccessfulSearch, libraryIndex, openRecord, recent, router, search, tr, visibleRawgResults.length]);
+    }, [hasSuccessfulSearch, libraryIndex, openRecord, saveRecent, router, search, visibleRawgResults.length]);
 
     const clearSearch = useCallback(() => {
         changeSearch("");
@@ -194,7 +205,12 @@ export default function SearchIndex() {
                     placeholder: searchBarText(showMyGamesOnly),
                     onChangeText: event => changeSearch(event.nativeEvent.text),
                     onSearchButtonPress: () => {
-                        if (hasSuccessfulSearch && visibleRawgResults.length > 0) recent.save(search);
+                        if (hasSuccessfulSearch && visibleRawgResults.length > 0) {
+                            saveRecent(search);
+                            submittedSearch.current = null;
+                        } else if (catalogKey) {
+                            submittedSearch.current = {key: catalogKey, attempt: retryAttempt, query: search};
+                        }
                     },
                 },
             }}/>
@@ -246,6 +262,10 @@ export default function SearchIndex() {
                                        onPress={() => openCatalogGame(rawg)}/>;
                 }}
             />}
+            {ownedChoices && <OwnedGameChooser games={ownedChoices} onClose={() => setOwnedChoices(null)} onSelect={record => {
+                setOwnedChoices(null);
+                openRecord(record);
+            }}/>}
         </>
     );
 }

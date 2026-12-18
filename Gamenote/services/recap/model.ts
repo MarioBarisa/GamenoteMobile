@@ -70,6 +70,7 @@ export function differentStory(a: Story, b: Story) {
 export function recapSurprises(candidates: Story[]) {
     const stories: Story[] = [];
     for (const candidate of candidates) {
+        if (!priorities.includes(candidate.kind)) continue;
         if (stories.every(other => differentStory(candidate, other))) stories.push(candidate);
         if (stories.length === 2) break;
     }
@@ -82,7 +83,7 @@ export function chapters(review: Review) {
     pages.push("numbers");
     if (review.months.some(m => m.month === review.topMonth)) pages.push("months");
     if (review.tasteProfile.blend || review.tasteProfile.genreCount > 1 || review.tasteShift) pages.push("taste");
-    if (review.surprises.length) pages.push("surprises");
+    if (recapSurprises(review.surprises).length) pages.push("surprises");
     if (review.favorites.length || review.finale) pages.push(review.favorites.length ? "favorite" : "finale");
     pages.push("collectible");
     return pages;

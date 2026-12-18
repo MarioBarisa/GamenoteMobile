@@ -84,7 +84,7 @@ export default function HomeIndex() {
     const posterStyle = adaptivePoster ? {width: posterWidth, height: posterWidth / posterAspectRatio} : styles.standardPoster;
     const onDelete = useCallback((id: string) => deleteGame(id), [deleteGame]);
 
-    const openLibrary = useCallback((params: {status?: string; sort?: string}) => {
+    const openLibrary = useCallback((params: {status?: string; sort?: string; platform?: string}) => {
         router.navigate({pathname: "/(tabs)/favorites", params});
     }, []);
     const openDetails = useCallback(() => {
@@ -106,7 +106,7 @@ export default function HomeIndex() {
         <GameLibraryList tab="home" compact={compactCards} games={playingGames} onDelete={onDelete}
             showSkeleton={showGhost} error={error} onRetry={onRefresh}
             emptyTitle={tr(games.length === 0 ? "home.empty" : "home.noPlaying")}
-            emptyMessage={games.length === 0 ? tr("library.emptyMessage") : backlogCount > 0 ? tr("home.showBacklog") : tr("home.allPlayed")}
+            emptyMessage={games.length === 0 ? tr("library.emptyMessage") : recommendations.length > 0 ? tr("home.noPlaying") : tr("home.allPlayed")}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.accent}/>}
             ListHeaderComponent={<>
                 <RecapEntry home/>
@@ -114,13 +114,13 @@ export default function HomeIndex() {
                     backgroundColor: t.backgroundModal, borderRadius: 12}}>
                     <StatsButton label={tr("home.totalGames")} value={String(games.length)} color="#F43098"
                                  accessibilityLabel={tr("home.statsA11y", {name: tr("home.totalGames")})}
-                                 onPress={() => openLibrary({status: "all"})}/>
+                                 onPress={() => openLibrary({status: "all", platform: "all"})}/>
                     <StatsButton label={tr("home.playtime")} value={formatPlaytime(playtime, i18n.language)} color="#00D3BC"
                                  accessibilityLabel={tr("home.statsA11y", {name: tr("home.playtime")})}
-                                 onPress={() => openLibrary({sort: "playtime_desc"})}/>
+                                 onPress={() => openLibrary({status: "all", platform: "all", sort: "playtime_desc"})}/>
                     <StatsButton label={tr("home.completedGames")} value={String(finishedGames)} color="#00D391"
                                  accessibilityLabel={tr("home.statsA11y", {name: tr("home.completedGames")})}
-                                 onPress={() => openLibrary({status: "completed"})}/>
+                                 onPress={() => openLibrary({status: "completed", platform: "all"})}/>
                 </View>
             </>}
             ListFooterComponent={showGhost || (error && games.length === 0) ? undefined : jumpBackGame ? (
@@ -166,7 +166,7 @@ export default function HomeIndex() {
             ) : <View style={[styles.jumpBack, adaptivePoster && styles.adaptiveJumpBack, {backgroundColor: t.backgroundModal}]}>
                 {emptyAction ?? <>
                     <Text style={[styles.name, {color: "#00D391"}]}>{tr(games.length > 0 && backlogCount > 0 ? "home.noPlaying" : "home.allPlayed")}</Text>
-                    {games.length > 0 && backlogCount > 0 && <Pressable accessibilityRole="button" onPress={() => openLibrary({status: "backlog"})}
+                    {games.length > 0 && backlogCount > 0 && <Pressable accessibilityRole="button" onPress={() => openLibrary({status: "backlog", platform: "all"})}
                        style={styles.emptyAction}><Text style={{color: t.accent, fontWeight: "700"}}>{tr("home.showBacklog")}</Text></Pressable>}
                 </>}
             </View>}

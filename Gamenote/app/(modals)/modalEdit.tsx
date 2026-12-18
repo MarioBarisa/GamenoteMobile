@@ -26,7 +26,7 @@ import FormMessage from "@/components/FormMessage";
 import QuickAmounts from "@/components/QuickAmounts";
 import NumericInputAccessory from "@/components/NumericInputAccessory";
 import {useUnsavedChanges} from "@/hooks/useUnsavedChanges";
-import {incrementedInput, numericInputValue, quickProgressInput, sameIds, sameValue, validateGameForm, type GameFormErrors} from "@/utils/gameForm";
+import {incrementedInput, numericInputValue, quickProgressInput, sameIds, sameValue, validateGameForm, validationLabel, type GameFormErrors} from "@/utils/gameForm";
 import {orderedPlatforms, progressModeForPlatform, progressSourceForMode, progressUnitForMode} from "@/utils/platforms";
 
 export default function ModalEdit() {
@@ -92,6 +92,7 @@ export default function ModalEdit() {
     const [initialSnapshot] = useState(() => ({form, numeric, photos}));
     const dirty = !sameValue({form, numeric, photos}, initialSnapshot) || !sameIds(selectedGroupIds, initialGroups);
     const allowClose = useUnsavedChanges(dirty, saving);
+    const editorsLocked = partial || saving || picking;
     const platforms = isLocal
         ? orderedPlatforms([...new Set([...(document?.platforms ?? []), ...(original.platform ? [original.platform] : [])])], [])
         : orderedPlatforms([
@@ -150,6 +151,7 @@ export default function ModalEdit() {
         clearError("dates");
     };
     const changePlatform = (value: string) => {
+        if (value === form.platform) return;
         const mode = progressModeForPlatform(value);
         setForm(prev => ({
             ...prev,
@@ -260,7 +262,10 @@ export default function ModalEdit() {
         } catch (error) {
             savedRef.current = false;
             if (error instanceof GameNotFoundError) {
-                Alert.alert(tr("gameDetails.notFound"), tr("editGame.gameRemoved"), [{text: "OK", onPress: () => router.back()}]);
+                Alert.alert(tr("gameDetails.notFound"), tr("editGame.gameRemoved"), [{text: "OK", onPress: () => {
+                    allowClose();
+                    router.back();
+                }}]);
             } else {
                 Alert.alert(tr("editGame.errorTitle"), tr(isLocal ? "screens.localMode.storageError" : "editGame.saveError"));
             }
@@ -279,12 +284,13 @@ export default function ModalEdit() {
                 <View pointerEvents={partial || saving || picking ? "none" : "auto"} style={{gap: 8, opacity: partial || saving ? 0.6 : 1}}>
                 {isLocal && <ModalInput ref={titleRef} value={form.title} onChangeText={text => patch("title", text)}
                     onLayout={event => { fieldPositions.current.title = event.nativeEvent.layout.y; }}
-                    accessibilityLabel={tr("screens.localMode.gameTitle")} placeholder={tr("screens.localMode.gameTitle")} maxLength={160}/>}
+                    accessibilityLabel={validationLabel(tr("screens.localMode.gameTitle"), errors.title, tr)}
+                    placeholder={tr("screens.localMode.gameTitle")} maxLength={160} editable={!editorsLocked}/>}
                 {errors.title ? <FormMessage>{tr(errors.title)}</FormMessage> : null}
                 <View style={styles.row} onLayout={event => { fieldPositions.current.rating = event.nativeEvent.layout.y; }}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.ratingLabel')}</Text>
-                    {[1, 2, 3, 4, 5].map(star => <Pressable key={star} accessibilityRole="button"
-                        accessibilityLabel={tr("editGame.ratingValue", {rating: star})}
+                    {[1, 2, 3, 4, 5].map(star => <Pressable key={star} accessibilityRole="button" disabled={editorsLocked}
+                        accessibilityState={{disabled: editorsLocked}} accessibilityLabel={tr("editGame.ratingValue", {rating: star})}
                         onPress={() => patch('rating', star === form.rating ? undefined : star)} hitSlop={8} style={styles.iconButton}>
                         <SymbolView accessible={false} name={star <= (form.rating ?? 0) ? 'star.fill' : 'star'} style={{width: 32, height: 32}}
                             tintColor={star <= (form.rating ?? 0) ? '#FF9F0A' : t.secondaryText}/>
@@ -293,12 +299,12 @@ export default function ModalEdit() {
                 <View style={styles.dateRow} onLayout={event => { fieldPositions.current.dates = event.nativeEvent.layout.y; }}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.startDateLabel')}</Text>
                     {form.start_date ? <>
-                        <DateTimePicker accessibilityLabel={tr('editGame.startDateLabel')} value={gameDate(form.start_date)} mode="date" display="compact"
+                        <DateTimePicker disabled={editorsLocked} accessibilityLabel={validationLabel(tr('editGame.startDateLabel'), errors.dates, tr)} value={gameDate(form.start_date)} mode="date" display="compact"
                             onValueChange={(_e, date) => changeDate("start_date", localISODate(date))} maximumDate={new Date()}/>
-                        <Pressable accessibilityRole="button" accessibilityLabel={tr("editGame.removeStartDate")} onPress={() => changeDate("start_date")} style={styles.iconButton}>
+                        <Pressable accessibilityRole="button" disabled={editorsLocked} accessibilityLabel={tr("editGame.removeStartDate")} onPress={() => changeDate("start_date")} style={styles.iconButton}>
                             <SymbolView name="minus.circle" style={{width: 22, height: 22}} tintColor={t.secondaryText}/>
                         </Pressable>
-                    </> : <Pressable accessibilityRole="button" onPress={() => changeDate("start_date", localISODate())} style={styles.iconButton}>
+                    </> : <Pressable accessibilityRole="button" disabled={editorsLocked} accessibilityLabel={validationLabel(tr('editGame.addDate'), errors.dates, tr)} onPress={() => changeDate("start_date", localISODate())} style={styles.iconButton}>
                         <SymbolView name="plus.circle" style={{width: 20, height: 20}} tintColor={t.accent}/>
                         <Text style={{color: t.accent}}>{tr('editGame.addDate')}</Text>
                     </Pressable>}
@@ -306,12 +312,12 @@ export default function ModalEdit() {
                 <View style={styles.dateRow}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.endDateLabel')}</Text>
                     {form.end_date ? <>
-                        <DateTimePicker accessibilityLabel={tr('editGame.endDateLabel')} value={gameDate(form.end_date)} mode="date" display="compact"
+                        <DateTimePicker disabled={editorsLocked} accessibilityLabel={validationLabel(tr('editGame.endDateLabel'), errors.dates, tr)} value={gameDate(form.end_date)} mode="date" display="compact"
                             onValueChange={(_e, date) => changeDate("end_date", localISODate(date))} maximumDate={new Date()}/>
-                        <Pressable accessibilityRole="button" accessibilityLabel={tr("editGame.removeEndDate")} onPress={() => changeDate("end_date")} style={styles.iconButton}>
+                        <Pressable accessibilityRole="button" disabled={editorsLocked} accessibilityLabel={tr("editGame.removeEndDate")} onPress={() => changeDate("end_date")} style={styles.iconButton}>
                             <SymbolView name="minus.circle" style={{width: 22, height: 22}} tintColor={t.secondaryText}/>
                         </Pressable>
-                    </> : <Pressable accessibilityRole="button" onPress={() => changeDate("end_date", localISODate())} style={styles.iconButton}>
+                    </> : <Pressable accessibilityRole="button" disabled={editorsLocked} accessibilityLabel={validationLabel(tr('editGame.addDate'), errors.dates, tr)} onPress={() => changeDate("end_date", localISODate())} style={styles.iconButton}>
                         <SymbolView name="plus.circle" style={{width: 20, height: 20}} tintColor={t.accent}/>
                         <Text style={{color: t.accent}}>{tr('editGame.addDate')}</Text>
                     </Pressable>}
@@ -321,27 +327,31 @@ export default function ModalEdit() {
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.platformLabel')}</Text>
                     <SelectMenu label={form.platform ?? tr('editGame.platformDefault')}
                         options={platforms.map(p => ({label: isLocal && p === "Other" ? tr("screens.localMode.otherPlatform") : p, value: p}))}
-                        selected={form.platform} onSelect={changePlatform}/>
+                        selected={form.platform} onSelect={changePlatform} disabled={editorsLocked}
+                        accessibilityLabel={validationLabel(tr('editGame.platformLabel'), errors.platform, tr)}/>
                 </View>
                 <View style={styles.row}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.progressLabel')}</Text>
                     <SelectMenu label={form.progress_mode ? progressModes.find(m => m.key === form.progress_mode)?.label : tr('editGame.progressDefault')}
                         options={progressModes.map(m => ({label: m.label, value: m.key}))} selected={form.progress_mode}
-                        onSelect={changeProgressMode}/>
+                        onSelect={changeProgressMode} disabled={editorsLocked}
+                        accessibilityLabel={validationLabel(tr('editGame.progressLabel'), errors.progress, tr)}/>
                 </View>
                 <View style={styles.row} onLayout={event => { fieldPositions.current.progress = event.nativeEvent.layout.y; }}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.achievementsLabel')}</Text>
-                    <TextInput ref={earnedRef} style={[styles.numInput, {color: t.text, backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'}]}
+                    <TextInput ref={earnedRef} editable={!editorsLocked} accessibilityLabel={validationLabel(tr('editGame.achievementsLabel'), errors.progress, tr)}
+                               style={[styles.numInput, {color: t.text, backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'}]}
                                value={numeric.earned} onChangeText={value => {setNumeric(prev => ({...prev, earned: value})); clearError("progress");}}
                                keyboardType="number-pad" inputAccessoryViewID="game-numeric-done" returnKeyType="done" onSubmitEditing={Keyboard.dismiss}
                                placeholder={tr('editGame.achievementPlaceholder')} placeholderTextColor={t.secondaryText} maxLength={6}/>
                     <Text style={{color: t.secondaryText, fontSize: 18}}>/</Text>
-                    <TextInput style={[styles.numInput, {color: t.text, backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'}]}
+                    <TextInput editable={!editorsLocked} accessibilityLabel={validationLabel(tr('editGame.achievementsLabel'), errors.progress, tr)}
+                               style={[styles.numInput, {color: t.text, backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'}]}
                                value={numeric.total} onChangeText={value => {setNumeric(prev => ({...prev, total: value})); clearError("progress");}}
                                keyboardType="number-pad" inputAccessoryViewID="game-numeric-done" returnKeyType="done" onSubmitEditing={Keyboard.dismiss}
                                placeholder={tr('editGame.achievementPlaceholder')} placeholderTextColor={t.secondaryText} maxLength={6}/>
                 </View>
-                {form.progress_mode && form.progress_mode !== "leaderboard_rank" ? <QuickAmounts label={tr("editGame.quickProgress")} values={["+1", "+5", "100%"]}
+                {form.progress_mode && form.progress_mode !== "leaderboard_rank" ? <QuickAmounts disabled={editorsLocked} label={tr("editGame.quickProgress")} values={["+1", "+5", "100%"]}
                     onSelect={value => {
                         const next = quickProgressInput(numeric.earned, numeric.total, value === "100%" ? "100%" : Number(value.replace("+", "")));
                         if (next === null || next === undefined) {
@@ -354,12 +364,13 @@ export default function ModalEdit() {
                 {errors.progress ? <FormMessage>{tr(errors.progress)}</FormMessage> : null}
                 <View style={styles.row} onLayout={event => { fieldPositions.current.playtime = event.nativeEvent.layout.y; }}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.playtimeLabel')}</Text>
-                    <TextInput ref={playtimeRef} style={[styles.input, {color: t.text, backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'}]}
+                    <TextInput ref={playtimeRef} editable={!editorsLocked} accessibilityLabel={validationLabel(tr('editGame.playtimeLabel'), errors.playtime, tr)}
+                               style={[styles.input, {color: t.text, backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'}]}
                                value={numeric.playtime} onChangeText={value => {setNumeric(prev => ({...prev, playtime: value})); clearError("playtime");}}
                                keyboardType="decimal-pad" inputAccessoryViewID="game-numeric-done" returnKeyType="done" onSubmitEditing={Keyboard.dismiss}
                                placeholder={tr('editGame.playtimePlaceholder')} placeholderTextColor={t.secondaryText}/>
                 </View>
-                <QuickAmounts label={tr("editGame.quickPlaytime")} values={["+1 h", "+5 h", "+10 h"]} onSelect={value => {
+                <QuickAmounts disabled={editorsLocked} label={tr("editGame.quickPlaytime")} values={["+1 h", "+5 h", "+10 h"]} onSelect={value => {
                     const amount = Number(value.replace("+", "").replace(" h", ""));
                     const next = incrementedInput(numeric.playtime, amount);
                     if (next === null) {
@@ -375,7 +386,7 @@ export default function ModalEdit() {
                     <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>
                         {groups.map(group => {
                             const selected = selectedGroupIds.includes(group.id);
-                            return <Pressable key={group.id} accessibilityRole="button" accessibilityState={{selected}}
+                            return <Pressable key={group.id} accessibilityRole="button" disabled={editorsLocked} accessibilityState={{selected, disabled: editorsLocked}}
                                 onPress={() => {
                                     groupsEditedRef.current = true;
                                     setSelectedGroupIds(prev => prev.includes(group.id) ? prev.filter(id => id !== group.id) : [...prev, group.id]);
@@ -392,13 +403,14 @@ export default function ModalEdit() {
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.statusLabel')}</Text>
                     <SelectMenu label={form.status ? STATUS_CONFIG[form.status].label : tr('editGame.statusDefault')}
                         options={GAME_STATUSES.map(status => ({label: STATUS_CONFIG[status].label, value: status}))}
-                        selected={form.status} onSelect={changeStatus}/>
+                        selected={form.status} onSelect={changeStatus} disabled={editorsLocked}
+                        accessibilityLabel={validationLabel(tr('editGame.statusLabel'), errors.status, tr)}/>
                 </View>
                 {errors.status ? <FormMessage>{tr(errors.status)}</FormMessage> : null}
                 {isLocal && <LocalGamePhotos gameId={original.db_id} changes={photos} onChange={setPhotos}
                                                                   picking={picking} setPicking={setPicking} saving={saving}/>}
                 <Text style={[styles.label, {color: t.text}]}>{tr('editGame.notesLabel')}</Text>
-                <TextInput ref={notesRef} style={[styles.notesInput, {color: t.text, backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'}]}
+                <TextInput ref={notesRef} editable={!editorsLocked} style={[styles.notesInput, {color: t.text, backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'}]}
                            onLayout={event => { fieldPositions.current.notes = event.nativeEvent.layout.y; }}
                            value={form.notes ?? ''} onChangeText={value => patch('notes', value)} multiline numberOfLines={10}
                            placeholder={tr('editGame.notesPlaceholder')} placeholderTextColor={t.secondaryText} textAlignVertical="top"/>

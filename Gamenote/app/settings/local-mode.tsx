@@ -153,6 +153,8 @@ export default function LocalModeSettings() {
             else if (await importBackup(confirmImport)) {
                 setPlatform("");
                 setTracker("");
+                setColor(DEFAULT_COLOR);
+                setTrackerColor(DEFAULT_COLOR);
                 setPlatformError(undefined);
                 setTrackerError(undefined);
                 Alert.alert(t("screens.localMode.importSuccess"));
@@ -224,7 +226,11 @@ export default function LocalModeSettings() {
                 throw new Error("platformExists");
             }
             return [...platforms, name];
-        }, {name, value: color}).then(result => { if (result) setPlatform(""); });
+        }, {name, value: color}).then(result => {
+            if (!result) return;
+            setPlatform("");
+            setColor(DEFAULT_COLOR);
+        });
     }
 
     async function eraseProfile() {
@@ -234,6 +240,8 @@ export default function LocalModeSettings() {
             await eraseLocalProfile();
             setPlatform("");
             setTracker("");
+            setColor(DEFAULT_COLOR);
+            setTrackerColor(DEFAULT_COLOR);
             setTrackerError(undefined);
             setPlatformError(undefined);
         } catch {

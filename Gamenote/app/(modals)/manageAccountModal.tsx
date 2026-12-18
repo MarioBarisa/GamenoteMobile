@@ -73,6 +73,10 @@ export default function ManageAccountModal() {
 
     const handleSave = async () => {
         if (savingRef.current || deletingRef.current) return;
+        if (!newUsername.trim()) {
+            setPasswordError("profile.manageAccountUsernameError");
+            return;
+        }
         if ((newPassword || confirmPassword) && (newPassword !== confirmPassword || newPassword.length < 8)) {
             setPasswordError("mfa.passwordRequirements");
             return;
@@ -216,7 +220,10 @@ export default function ManageAccountModal() {
                         ]}
                         value={newUsername}
                         editable={!isSaving && !isDeleting}
-                        onChangeText={setNewUsername}
+                        onChangeText={value => {
+                            setNewUsername(value);
+                            if (passwordError === "profile.manageAccountUsernameError") setPasswordError("");
+                        }}
                         placeholder={tr('profile.manageAccountUsernamePlaceholder')}
                         placeholderTextColor={t.secondaryText}
                         autoCapitalize="none"

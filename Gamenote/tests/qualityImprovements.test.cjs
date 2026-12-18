@@ -32,6 +32,8 @@ const recent = load("hooks/useRecentSearches.ts", {
 });
 const totp = load("utils/totpCode.ts", {});
 const format = load("utils/format.ts", {"@/common/StatusCommons": status});
+const recap = load("services/recap/model.ts", {});
+const placeholders = load("constants/PLACEHOLDER_GAMES.ts", {});
 
 const dateState = (start_date, end_date, startOrigin = "empty", endOrigin = "empty") => ({
     start_date, end_date, startOrigin, endOrigin,
@@ -191,6 +193,8 @@ test("Generated libraries preserve input across every filter and sort size", () 
 });
 
 test("Numeric validation and quick amounts never coerce invalid input to zero", () => {
+    assert.equal(forms.validationLabel("Title", "addGame.requiredField", key => key), "Title, addGame.requiredField");
+    assert.equal(forms.validationLabel("Title", undefined, key => key), "Title");
     assert.equal(forms.sameValue({a: 1, b: 2}, {b: 2, a: 1}), true);
     assert.equal(forms.sameValue({a: undefined, b: 2}, {b: 2}), true);
     assert.equal(forms.sameValue({a: 1}, {a: 2}), false);
@@ -299,4 +303,248 @@ test("Playtime formatting stays in hours with localized numbers", () => {
     assert.equal(format.formatPlaytime(10000, "en"), "10,000 h");
     assert.equal(format.formatPlaytime(10000, "hr"), "10.000 h");
     assert.equal(format.formatPlaytime(1.25, "en"), "1.25 h");
+});
+
+test("Library route filters accept only single supported values", () => {
+    assert.equal(library.parseLibraryFilter("completed"), "completed");
+    assert.equal(library.parseLibraryFilter("all"), null);
+    assert.equal(library.parseLibraryFilter("unknown"), undefined);
+    assert.equal(library.parseLibraryFilter(["completed"]), undefined);
+    assert.equal(library.parseLibraryFilter(undefined), undefined);
+});
+
+test("Primary record IDs survive catalog alias collisions", () => {
+    const primary = game("Primary", {db_id: "a", game_id: "primary-catalog"});
+    const other = game("Other", {db_id: "b", game_id: "a"});
+    const indexed = library.indexGamesById([primary, other]);
+    assert.equal(indexed.get("a"), primary);
+    assert.equal(indexed.get("b"), other);
+    assert.equal(indexed.get("primary-catalog"), primary);
+});
+
+test("Details selection distinguishes persisted records from demo placeholders", () => {
+    const first = game("First", {game_id: "0"});
+    const selected = game("Selected", {game_id: "1"});
+    assert.equal(library.selectDetailsGame([first, selected], selected, true), selected);
+    const updated = {...selected, db_id: "synthetic"};
+    assert.equal(library.selectDetailsGame([first, updated], selected, true), updated);
+    const persisted = game("Persisted", {db_id: "db", game_id: "catalog"});
+    assert.equal(library.selectDetailsGame([], persisted, true), null);
+    assert.equal(library.selectDetailsGame([], persisted, false), persisted);
+});
+
+test("Catalog platform payloads are validated before display or add mapping", () => {
+    assert.deepEqual(platforms.catalogPlatformNames([
+        {platform: {name: "PC"}}, {name: "PlayStation 5"}, null, {}, {platform: null}, {name: " "},
+    ]), ["PC", "PlayStation 5"]);
+    assert.deepEqual(platforms.catalogPlatformNames({}), []);
+    assert.deepEqual(platforms.catalogPlatformNames(undefined), []);
+});
+
+test("Supabase rows retain their legacy mirror representation for upgrades", () => {
+    const mapped = rows.supabaseRowToGame({
+        id: "row", start_date: "2026-01-02T23:30:00.000Z", progress_source: "PC", progress_unit: "achv",
+    });
+    const legacy = rows.legacySupabaseGame(mapped);
+    assert.equal(mapped.start_date, "2026-01-02");
+    assert.equal(legacy.start_date, "2026-01-02T23:30:00.000Z");
+    assert.equal("progress_source" in legacy, false);
+    assert.equal("progress_unit" in legacy, false);
+});
+
+test("Unsupported cloud recap stories are ignored instead of requesting removed translations", () => {
+    const story = (kind, id) => ({kind, id, title: id, image: null, date: "2026-01-01"});
+    const stories = recap.recapSurprises([story("journey", "old"), story("gem", "new")]);
+    assert.deepEqual(stories.map(item => item.kind), ["gem"]);
+});
+
+test("Demo release dates remain readable with calendar formatting", () => {
+    for (const item of placeholders.PLACEHOLDER_GAMES) {
+        assert.ok(format.formatCalendarDate(item.releaseDate, "en").includes(item.releaseDate.slice(0, 4)), item.title);
+    }
+});
+
+function mountRecentHook(storage, initialOwner = "owner") {
+    const hooks = [];
+    let index = 0;
+    let owner = initialOwner;
+    const sameDeps = (slot, deps) => slot?.deps && deps.every((value, i) => Object.is(value, slot.deps[i]));
+    const {useRecentSearches} = load("hooks/useRecentSearches.ts", {
+        react: {
+            useState: initial => {
+                const i = index++;
+                const slot = hooks[i] ??= {value: typeof initial === "function" ? initial() : initial};
+                return [slot.value, update => { slot.value = typeof update === "function" ? update(slot.value) : update; }];
+            },
+            useRef: initial => {
+                const i = index++;
+                return hooks[i] ??= {current: initial};
+            },
+            useCallback: (callback, deps) => {
+                const i = index++;
+                if (sameDeps(hooks[i], deps)) return hooks[i].value;
+                hooks[i] = {deps, value: callback};
+                return callback;
+            },
+            useEffect: (effect, deps) => {
+                const i = index++;
+                if (sameDeps(hooks[i], deps)) return;
+                hooks[i]?.cleanup?.();
+                hooks[i] = {deps, cleanup: effect()};
+            },
+        },
+        "@react-native-async-storage/async-storage": {__esModule: true, default: storage},
+    });
+    return {
+        render(nextOwner = owner) {
+            owner = nextOwner;
+            index = 0;
+            return useRecentSearches(owner);
+        },
+        unmount() {
+            for (const slot of hooks) slot?.cleanup?.();
+        },
+    };
+}
+
+test("Recent searches merge early changes only after hydration and retry failed reads", async () => {
+    const reads = [];
+    const writes = [];
+    const storage = {
+        getItem: key => new Promise((resolve, reject) => reads.push({key, resolve, reject})),
+        setItem: async (key, value) => { writes.push({key, value}); },
+        removeItem: async key => { writes.push({key, value: null}); },
+    };
+    const mounted = mountRecentHook(storage);
+    const initial = mounted.render();
+    initial.save("Doom");
+    assert.equal(writes.length, 0);
+    reads[0].reject(new Error("offline"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(writes.length, 0);
+    mounted.render().save("Halo");
+    assert.equal(reads.length, 2);
+    assert.equal(writes.length, 0);
+    reads[1].resolve(JSON.stringify(["Zelda", "Halo"]));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(writes.length, 1);
+    assert.deepEqual(JSON.parse(writes[0].value), ["Halo", "Doom", "Zelda"]);
+    assert.deepEqual(mounted.render().items, ["Halo", "Doom", "Zelda"]);
+});
+
+test("Recent searches finish pending owner writes after unmount without partial history", async () => {
+    const reads = [];
+    const writes = [];
+    const storage = {
+        getItem: key => new Promise(resolve => reads.push({key, resolve})),
+        setItem: async (key, value) => { writes.push({key, value}); },
+        removeItem: async () => {},
+    };
+    const mounted = mountRecentHook(storage, "old-owner");
+    mounted.render().save("Doom");
+    mounted.unmount();
+    assert.equal(writes.length, 0);
+    reads[0].resolve(JSON.stringify(["Zelda", "Halo"]));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].key, "gamenote.recentSearches.old-owner");
+    assert.deepEqual(JSON.parse(writes[0].value), ["Doom", "Zelda", "Halo"]);
+});
+
+function mountGroups(api) {
+    const hooks = [];
+    const requestMirrorRefresh = () => {};
+    let index = 0;
+    const sameDeps = (slot, deps) => slot?.deps && deps.every((value, i) => Object.is(value, slot.deps[i]));
+    const {GroupsProvider} = load("context/GroupsContext.tsx", {
+        react: {
+            createContext: () => ({Provider: "groups-provider"}),
+            useState: initial => {
+                const i = index++;
+                const slot = hooks[i] ??= {value: typeof initial === "function" ? initial() : initial};
+                return [slot.value, update => { slot.value = typeof update === "function" ? update(slot.value) : update; }];
+            },
+            useRef: initial => {
+                const i = index++;
+                return hooks[i] ??= {current: initial};
+            },
+            useCallback: (callback, deps) => {
+                const i = index++;
+                if (sameDeps(hooks[i], deps)) return hooks[i].value;
+                hooks[i] = {deps, value: callback};
+                return callback;
+            },
+            useMemo: (factory, deps) => {
+                const i = index++;
+                if (sameDeps(hooks[i], deps)) return hooks[i].value;
+                const value = factory();
+                hooks[i] = {deps, value};
+                return value;
+            },
+            useEffect: (effect, deps) => {
+                const i = index++;
+                if (sameDeps(hooks[i], deps)) return;
+                hooks[i]?.cleanup?.();
+                hooks[i] = {deps, cleanup: effect()};
+            },
+        },
+        "react/jsx-runtime": {jsx: (type, props) => ({type, props}), jsxs: (type, props) => ({type, props})},
+        "@/constants/PLACEHOLDER_GROUPS.TSX": {MOCK_GROUPS: [], MOCK_GAME_GROUPS: []},
+        "@/context/auth": {useAuth: () => ({loggedIn: true, session: {user: {id: "owner"}}})},
+        "@/context/localMode": {useLocalMode: () => ({activeSource: "cloud", document: null, requestMirrorRefresh})},
+        "@/services/localData": {LOCAL_USER_ID: "local"},
+        "@/services/supabase": {},
+        "@/services/groupsApi": api,
+    });
+    return () => {
+        index = 0;
+        return GroupsProvider({children: null}).props.value;
+    };
+}
+
+test("Group rollback preserves refreshed records and successful retries clear only mutation errors", async context => {
+    context.mock.method(console, "error", () => {});
+    const group = (id, name = id) => ({id, name, type: "collection", rating: null});
+    const link = (id, groupId) => ({id, group_id: groupId, game_id: `game-${groupId}`, user_id: "owner"});
+    let collections = [group("A", "Old A"), group("B")];
+    let links = [link("link-a", "A"), link("link-b", "B")];
+    let readError = null;
+    let deleteImpl = async () => {};
+    const api = {
+        listGroups: async () => { if (readError) throw readError; return collections; },
+        listMemberships: async () => { if (readError) throw readError; return links; },
+        deleteGroup: (...args) => deleteImpl(...args),
+        createGroup: async data => ({...data, id: "D", created_at: "2026-01-01"}),
+    };
+    const render = mountGroups(api);
+    let value = render();
+    await new Promise(resolve => setImmediate(resolve));
+    value = render();
+    assert.deepEqual(value.groups.map(item => item.id), ["A", "B"]);
+    let rejectDeletion;
+    deleteImpl = () => new Promise((_, reject) => { rejectDeletion = reject; });
+    const deletion = value.removeGroup("A");
+    collections = [group("A", "New A"), group("B"), group("C")];
+    links = [link("link-b", "B"), link("link-c", "C")];
+    await value.refreshGroups();
+    rejectDeletion(new Error("delete failed"));
+    await assert.rejects(deletion, /delete failed/);
+    value = render();
+    assert.deepEqual(value.groups.map(item => item.id), ["A", "B", "C"]);
+    assert.equal(value.groups[0].name, "New A");
+    assert.deepEqual(value.gameGroups.map(item => item.id).sort(), ["link-a", "link-b", "link-c"]);
+    assert.equal(value.error, "groups.membershipError");
+    deleteImpl = async () => {};
+    await value.removeGroup("A");
+    value = render();
+    assert.equal(value.error, null);
+    assert.deepEqual(value.groups.map(item => item.id), ["B", "C"]);
+    readError = new Error("read failed");
+    await value.refreshGroups();
+    value = render();
+    assert.equal(value.error, "groups.loadError");
+    readError = null;
+    await value.addGroup({name: "D", type: "collection", rating: null});
+    value = render();
+    assert.equal(value.error, "groups.loadError");
 });

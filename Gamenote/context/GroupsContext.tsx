@@ -110,6 +110,10 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
     const setGameGroups = useCallback((action: SetStateAction<GameGroup[]>) => setGroupState("gameGroups", action), [setGroupState]);
     const setIsLoading = useCallback((value: boolean) => setGroupState("isLoading", value), [setGroupState]);
     const setError = useCallback((value: string | null) => setGroupState("error", value), [setGroupState]);
+    const clearMutationError = useCallback(() => {
+        setState(previous => previous.revision === revision && previous.error === "groups.membershipError"
+            ? {...previous, error: null} : previous);
+    }, [revision]);
 
     const memberships = useMemberships(groups, gameGroups);
 
@@ -159,6 +163,7 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
                 created_at: (data as any).created_at ?? new Date().toISOString(),
             };
             setGroups((prev) => [...prev, newGroup]);
+            clearMutationError();
             return newGroup;
         }
 
@@ -170,6 +175,7 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
                 rating: data.rating ?? null,
             });
             setGroups((prev) => [...prev, created]);
+            clearMutationError();
             requestMirrorRefresh();
             return created;
         } catch (err) {
@@ -185,11 +191,13 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
 
         if (!loggedIn || !session?.user.id) {
             setGroups((prev) => prev.map((g) => g.id === groupId ? {...g, ...normalized} : g));
+            clearMutationError();
             return;
         }
 
         try {
             await groupsApi.updateGroup(groupId, session.user.id, normalized);
+            clearMutationError();
             requestMirrorRefresh();
             setGroups((prev) => prev.map((g) => g.id === groupId ? {...g, ...normalized} : g));
         } catch (err) {
@@ -200,19 +208,27 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
     };
 
     const removeGroup = async (groupId: string) => {
-        const previousGroups = groups;
-        const previousLinks = gameGroups;
+        const removedGroup = groups.find(group => group.id === groupId);
+        const removedLinks = gameGroups.filter(link => link.group_id === groupId);
         setGroups((prev) => prev.filter((g) => g.id !== groupId));
         setGameGroups((prev) => prev.filter((g) => g.group_id !== groupId));
 
-        if (!loggedIn || !session?.user.id) return;
+        if (!loggedIn || !session?.user.id) {
+            clearMutationError();
+            return;
+        }
 
         try {
             await groupsApi.deleteGroup(groupId, session.user.id);
+            clearMutationError();
             requestMirrorRefresh();
         } catch (err) {
-            setGroups(previousGroups);
-            setGameGroups(previousLinks);
+            if (removedGroup) setGroups(prev => prev.some(group => group.id === groupId) ? prev : [...prev, removedGroup]);
+            setGameGroups(prev => {
+                const missing = removedLinks.filter(link => !prev.some(item => item.id === link.id ||
+                    item.game_id === link.game_id && item.group_id === link.group_id));
+                return missing.length ? [...prev, ...missing] : prev;
+            });
             console.error('Failed to delete group:', err);
             setError('groups.membershipError');
             throw err;
@@ -239,7 +255,10 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
     const addGameToGroup = async (gameId: string, groupId: string) => {
         const resolvedId = await resolveGameId(gameId);
         const exists = gameGroups.some(g => g.game_id === resolvedId && g.group_id === groupId);
-        if (exists) return;
+        if (exists) {
+            clearMutationError();
+            return;
+        }
 
         const temporaryId = `pending-${localUuid()}`;
         const optimistic = {
@@ -250,7 +269,10 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
             created_at: new Date().toISOString(),
         };
         setGameGroups(prev => [...prev, optimistic]);
-        if (!loggedIn || !session?.user.id) return;
+        if (!loggedIn || !session?.user.id) {
+            clearMutationError();
+            return;
+        }
 
         try {
             const saved = await groupsApi.addGameToGroup({
@@ -263,6 +285,7 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
                 return withoutTemporary.some(link => link.game_id === resolvedId && link.group_id === groupId)
                     ? withoutTemporary : [...withoutTemporary, saved];
             });
+            clearMutationError();
             requestMirrorRefresh();
         } catch (err) {
             setGameGroups(prev => prev.filter(link => link.id !== temporaryId));
@@ -276,7 +299,10 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
         const resolvedId = await resolveGameId(gameId);
         const removed = gameGroups.filter(g => g.game_id === resolvedId && g.group_id === groupId);
         setGameGroups(prev => prev.filter(g => !(g.game_id === resolvedId && g.group_id === groupId)));
-        if (!loggedIn || !session?.user.id) return;
+        if (!loggedIn || !session?.user.id) {
+            clearMutationError();
+            return;
+        }
 
         try {
             await groupsApi.removeGameFromGroup({
@@ -284,6 +310,7 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
                 group_id: groupId,
                 game_id: resolvedId,
             });
+            clearMutationError();
             requestMirrorRefresh();
         } catch (err) {
             setGameGroups(prev => [...prev, ...removed.filter(link => !prev.some(item => item.id === link.id))]);

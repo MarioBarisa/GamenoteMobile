@@ -394,7 +394,8 @@
     "manageAccountAvatarSaved": "Profilna slika ažurirana!",
     "playing": "Playing",
     "manageAccountSaveError": "Promjene nije moguće spremiti. Pokušaj ponovno.",
-    "manageAccountDeleteError": "Korisnički račun nije moguće obrisati. Pokušaj ponovno."
+    "manageAccountDeleteError": "Korisnički račun nije moguće obrisati. Pokušaj ponovno.",
+    "manageAccountUsernameError": "Upiši korisničko ime."
   },
   "groups": {
     "title": "Grupe",

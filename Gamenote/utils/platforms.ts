@@ -21,6 +21,17 @@ export function canonicalPlatform(name: string) {
     return ALIASES[name.trim().toLowerCase()];
 }
 
+export function catalogPlatformNames(value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    return value.flatMap(entry => {
+        if (!entry || typeof entry !== "object") return [];
+        const platform = "platform" in entry ? entry.platform : undefined;
+        const name = platform && typeof platform === "object" && "name" in platform ? platform.name :
+            "name" in entry ? entry.name : undefined;
+        return typeof name === "string" && name.trim() ? [name.trim()] : [];
+    });
+}
+
 export function orderedPlatforms(available: string[], catalogNames: string[]) {
     const supported = catalogNames.map(canonicalPlatform).filter((name): name is string => Boolean(name));
     const uniqueSupported = [...new Set(supported)].filter(name => available.includes(name));

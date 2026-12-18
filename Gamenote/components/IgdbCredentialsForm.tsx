@@ -16,7 +16,7 @@ export default function IgdbCredentialsForm({onSaved}: {onSaved: () => void}) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(false);
     const savingRef = useRef(false);
-    useUnsavedChanges(Boolean(clientId || clientSecret), busy);
+    const allowClose = useUnsavedChanges(Boolean(clientId || clientSecret), busy);
 
     async function save() {
         if (savingRef.current) return;
@@ -28,6 +28,7 @@ export default function IgdbCredentialsForm({onSaved}: {onSaved: () => void}) {
             await refreshIgdbStatus();
             setClientId("");
             setClientSecret("");
+            allowClose();
             onSaved();
         } catch {
             setError(true);

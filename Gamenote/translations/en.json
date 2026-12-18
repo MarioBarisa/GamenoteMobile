@@ -393,7 +393,8 @@
     "manageAccountAvatarSaved": "Profile picture updated!",
     "playing": "Playing",
     "manageAccountSaveError": "Your changes could not be saved. Try again.",
-    "manageAccountDeleteError": "The account could not be deleted. Try again."
+    "manageAccountDeleteError": "The account could not be deleted. Try again.",
+    "manageAccountUsernameError": "Enter a username."
   },
   "groups": {
     "title": "Groups",

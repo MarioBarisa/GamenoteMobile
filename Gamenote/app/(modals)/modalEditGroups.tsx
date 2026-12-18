@@ -51,7 +51,7 @@ export default function ModalEditGroups() {
     const [initialSnapshot] = useState(() => ({form}));
     const dirty = !sameValue(form, initialSnapshot.form) || !sameIds(selectedGameIds, initialGameIds);
     const allowClose = useUnsavedChanges(dirty, saving || deleting);
-    const locked = saving || partial || deleting;
+    const locked = saving || partial || deleting || groupsLoading;
     const typeGroups = ["Collection", "Trilogy", "Franchise"];
 
     useEffect(() => {
@@ -145,6 +145,7 @@ export default function ModalEditGroups() {
         }
     };
     const handleDelete = () => {
+        if (groupsLoading) return;
         Alert.alert(tr("editGroup.deleteTitle"), tr("editGroup.deleteMessage", {name: original.name}), [
             {text: tr("common.cancel"), style: "cancel"},
             {text: tr("common.delete"), style: "destructive", onPress: async () => {
@@ -231,8 +232,8 @@ export default function ModalEditGroups() {
                     {saving || groupsLoading ? <ActivityIndicator color="#fff"/> : <Text style={{color: "#fff", fontWeight: "700", fontSize: 16}}>
                         {tr(partial ? "groups.retryMemberships" : "editGroup.saveLabel")}</Text>}
                 </Pressable>
-                <Pressable onPress={handleDelete} disabled={saving || deleting} accessibilityRole="button" accessibilityLabel={tr("editGroup.deleteA11y")}
-                    style={[styles.saveButton, {backgroundColor: t.destructive, opacity: saving || deleting ? 0.65 : 1}]}>
+                <Pressable onPress={handleDelete} disabled={saving || deleting || groupsLoading} accessibilityRole="button" accessibilityLabel={tr("editGroup.deleteA11y")}
+                    style={[styles.saveButton, {backgroundColor: t.destructive, opacity: saving || deleting || groupsLoading ? 0.65 : 1}]}>
                     {deleting ? <ActivityIndicator color="#fff"/> : <Text style={{color: "#fff", fontWeight: "700", fontSize: 16}}>{tr("editGroup.deleteLabel")}</Text>}
                 </Pressable>
             </View>}/>

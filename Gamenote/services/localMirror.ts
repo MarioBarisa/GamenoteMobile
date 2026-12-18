@@ -5,7 +5,8 @@ import {updateLocalMirror, getLocalState, localGameFields, localUuid, type Mirro
 import {normalizeLegacyStatus} from "@/services/localValidation";
 import {supabase} from "@/services/supabase";
 import {getMirrorGames, isLoadingGames} from "@/services/gamesCache";
-import {supabaseRowToGame} from "@/services/userGameRows";
+import {legacySupabaseGame, supabaseRowToGame} from "@/services/userGameRows";
+import {calendarDate} from "@/common/StatusCommons";
 
 type CloudLibrary = {games: (Game & {db_id: string})[]; groups: Group[]; links: GameGroup[]};
 
@@ -27,7 +28,7 @@ async function readCloudLibrary(userId: string): Promise<CloudLibrary> {
     const recent = getMirrorGames(userId);
     const cached = recent?.every((game): game is Game & {db_id: string} => !!game.db_id) ? recent : null;
     const [games, groups, links] = await Promise.all([
-        cached ?? readRows("games", userId).then(rows => rows.map(row => ({...supabaseRowToGame(row), db_id: row.id}))),
+        cached ?? readRows("games", userId).then(rows => rows.map(row => supabaseRowToGame(row) as Game & {db_id: string})),
         readRows("groups", userId),
         readRows("game_groups", userId),
     ]);
@@ -36,7 +37,7 @@ async function readCloudLibrary(userId: string): Promise<CloudLibrary> {
 
 function reconcile<T extends object>(
     records: T[], idOf: (record: T) => string, entries: Record<string, MirrorEntry>,
-    remote: {id: string; record: Omit<T, "id" | "db_id">; version?: string}[], create: (id: string, record: Omit<T, "id" | "db_id">) => T,
+    remote: {id: string; record: Omit<T, "id" | "db_id">; version?: string; legacyVersion?: string}[], create: (id: string, record: Omit<T, "id" | "db_id">) => T,
     backfill?: (saved: T, remote: Omit<T, "id" | "db_id">) => T,
 ) {
     let changed = false;
@@ -51,14 +52,21 @@ function reconcile<T extends object>(
     for (const item of remote) {
         const entry = entries[item.id];
         const version = item.version ?? uuid.v5(JSON.stringify(item.record), uuid.namespace.url);
-        if (entry?.version === version) {
-            const saved = byId.get(entry.id);
+        const representationUpgrade = Boolean(entry && entry.version !== version && item.legacyVersion && entry.version === item.legacyVersion);
+        if (entry?.version === version || representationUpgrade) {
+            if (entry && representationUpgrade) {
+                entries[item.id] = {id: entry.id, version};
+                changed = true;
+            }
+            const saved = entry ? byId.get(entry.id) : undefined;
             if (saved && backfill) {
                 const updated = backfill(saved, item.record);
                 if (updated !== saved) {
                     byId.set(entry.id, updated);
                     changed = true;
                 }
+            } else if (entry && representationUpgrade) {
+                byId.set(entry.id, create(entry.id, item.record));
             }
             continue;
         }
@@ -73,8 +81,18 @@ function reconcile<T extends object>(
 function backfillMetadata<T extends Game>(saved: T, remote: Game): T {
     const created_at = saved.created_at ?? remote.created_at;
     const catalog_id = saved.catalog_id ?? remote.catalog_id;
-    if (created_at === saved.created_at && catalog_id === saved.catalog_id) return saved;
-    return {...saved, created_at, catalog_id};
+    const start_date = saved.start_date ? calendarDate(saved.start_date) ?? saved.start_date : saved.start_date;
+    const end_date = saved.end_date ? calendarDate(saved.end_date) ?? saved.end_date : saved.end_date;
+    const progress_unit = saved.progress_unit ?? remote.progress_unit;
+    const progress_source = saved.progress_source ?? remote.progress_source;
+    if (created_at === saved.created_at && catalog_id === saved.catalog_id && start_date === saved.start_date &&
+        end_date === saved.end_date && progress_unit === saved.progress_unit && progress_source === saved.progress_source) return saved;
+    return {...saved, created_at, catalog_id, start_date, end_date, progress_unit, progress_source};
+}
+
+function gameVersion(record: Game) {
+    const version = JSON.stringify({...record, created_at: undefined, catalog_id: undefined});
+    return uuid.v5(version, uuid.namespace.url);
 }
 
 export async function syncLocalMirror(userId: string, isCurrent: () => boolean, initialProfile?: {name: string}) {
@@ -84,14 +102,16 @@ export async function syncLocalMirror(userId: string, isCurrent: () => boolean, 
     if (!initialProfile && isLoadingGames(userId)) return;
     const library = await readCloudLibrary(userId);
     if (!isCurrent()) return;
-    const games: {id: string; record: Game; version: string}[] = [];
+    const games: {id: string; record: Game; version: string; legacyVersion?: string}[] = [];
     let started = Date.now();
     for (const game of library.games) {
         const record = localGameFields(game);
         // Metapodaci ne poništavaju lokalna uređivanja.
-        const version = JSON.stringify({...record, created_at: undefined, catalog_id: undefined});
+        const version = gameVersion(record);
+        const legacy = legacySupabaseGame(game);
+        const legacyVersion = legacy ? gameVersion(localGameFields(legacy)) : undefined;
         normalizeLegacyStatus(record);
-        games.push({id: game.db_id, record, version: uuid.v5(version, uuid.namespace.url)});
+        games.push({id: game.db_id, record, version, legacyVersion});
         // Prepusti vrijeme animacijama prije upisa.
         if (Date.now() - started >= 6) {
             await new Promise<void>(resolve => setTimeout(resolve, 0));

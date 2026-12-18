@@ -1,4 +1,5 @@
 import {uuid} from "expo";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import type {SQLiteDatabase} from "expo-sqlite";
 import type {LocalTracker} from "@/common/ProgressSources";
 import {hasCurrentSchema, initializeDatabase, removeLegacyFile, replaceDatabase, saveDatabase, type LocalPhotoChanges, type LocalPhotoWrite} from "@/services/localDatabase";
@@ -49,6 +50,18 @@ let queue: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 
 let database: SQLiteDatabase | null = null;
+const RESET_REVISION_KEY = "gamenote.localResetRevision";
+
+async function durableResetRevision() {
+    try {
+        const saved = await AsyncStorage.getItem(RESET_REVISION_KEY);
+        if (saved === null) return state.resetRevision;
+        const parsed = Number(saved);
+        return Number.isSafeInteger(parsed) && parsed >= 0 ? Math.max(state.resetRevision, parsed) : Date.now();
+    } catch {
+        return Date.now();
+    }
+}
 
 function localDatabase() {
     if (!database) throw new Error("localOpen");
@@ -139,13 +152,14 @@ function emptyDocument(): LocalDocument {
 }
 
 async function initializeDocument(db: SQLiteDatabase) {
+    const resetRevision = await durableResetRevision();
     try {
         const loaded = await initializeDatabase(db, emptyDocument());
-        publish({...loaded, error: false, resetRevision: state.resetRevision});
+        publish({...loaded, error: false, resetRevision});
         return loaded.document;
     } catch (error) {
         const unsupported = error instanceof Error && error.message === "localVersion";
-        publish({document: null, size: 0, resetRevision: state.resetRevision, error: true, issue: unsupported ? "version" : "data"});
+        publish({document: null, size: 0, resetRevision, error: true, issue: unsupported ? "version" : "data"});
         throw error;
     }
 }
@@ -173,8 +187,16 @@ export function loadLocalData() {
 }
 
 async function replaceDocument(document: LocalDocument, source?: SQLiteDatabase) {
-    const saved = await replaceDatabase(localDatabase(), document, state.document, source);
-    publish({...saved, document, error: false, resetRevision: state.resetRevision + 1});
+    const previousRevision = state.resetRevision;
+    const resetRevision = previousRevision + 1;
+    await AsyncStorage.setItem(RESET_REVISION_KEY, String(resetRevision));
+    try {
+        const saved = await replaceDatabase(localDatabase(), document, state.document, source);
+        publish({...saved, document, error: false, resetRevision});
+    } catch (error) {
+        await AsyncStorage.setItem(RESET_REVISION_KEY, String(previousRevision)).catch(() => {});
+        throw error;
+    }
 }
 
 export function deleteLegacyFile() {

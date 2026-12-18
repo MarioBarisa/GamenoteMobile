@@ -4,6 +4,10 @@ import {PROGRESS_MODE_MAP, validTrackerProgress} from "@/common/ProgressSources"
 
 export type GameFormErrors = Partial<Record<"title" | "platform" | "status" | "playtime" | "progress" | "dates", string>>;
 
+export function validationLabel(label: string, error: string | undefined, translate: (key: string) => string) {
+    return error ? `${label}, ${translate(error)}` : label;
+}
+
 export function sameIds(left: string[], right: string[]) {
     return left.length === right.length && left.every(id => right.includes(id));
 }

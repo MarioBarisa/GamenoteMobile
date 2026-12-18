@@ -15,12 +15,13 @@ type Props = {
     selected?: string | null;
     onSelect: (value: string) => void;
     disabled?: boolean;
+    accessibilityLabel?: string;
 };
 
 const TRIGGER_SIZE = 44;
 
 // Nativni iOS menu za odabir vrijednosti
-export default function SelectMenu({label, systemImage, iconColor, trigger, options, selected, onSelect, disabled = false}: Props) {
+export default function SelectMenu({label, systemImage, iconColor, trigger, options, selected, onSelect, disabled = false, accessibilityLabel}: Props) {
     const {themeColors: c} = useTheme();
 
     // Vlastita RN ikona: prikaz gore, nevidljivi menu hvata dodir
@@ -67,7 +68,7 @@ export default function SelectMenu({label, systemImage, iconColor, trigger, opti
     );
 
     return (
-        <View accessible accessibilityRole="button" accessibilityState={{disabled}} pointerEvents={disabled ? "none" : "auto"}
+        <View accessible accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{disabled}} pointerEvents={disabled ? "none" : "auto"}
               style={{alignSelf: "center", opacity: disabled ? 0.45 : 1}}>
             <Host alignment="center" matchContents style={{minWidth: TRIGGER_SIZE, minHeight: TRIGGER_SIZE, justifyContent: "center"}}>
                 <Menu label={defaultTrigger}>

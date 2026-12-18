@@ -23,9 +23,11 @@ const expo = {uuid: {v4: randomUUID, v5: text => createHash("sha1").update(text)
 const game = (title, metadata = {}) => ({title, game_id: "igdb-71", metacriticScore: 0, releaseDate: "", webPage: "", about: "", ...metadata});
 
 const progress = load("common/ProgressSources.tsx", {});
+const status = load("common/StatusCommons.tsx", {});
+const rows = load("services/userGameRows.ts", {});
 const validation = load("services/localValidation.ts", {
     "@/common/ProgressSources": progress,
-    "@/common/StatusCommons": load("common/StatusCommons.tsx", {}),
+    "@/common/StatusCommons": status,
 });
 
 function sqlite(path) {
@@ -76,6 +78,11 @@ function sqlite(path) {
 function fixture(legacy, failAt, defer = false) {
     const directory = mkdtempSync(join(tmpdir(), "gamenote-"));
     const path = join(directory, "gamenote.db");
+    const preferences = new Map();
+    const asyncStorage = {
+        getItem: async key => preferences.get(key) ?? null,
+        setItem: async (key, value) => { preferences.set(key, value); },
+    };
     const db = sqlite(path);
     if (failAt) db.failNext(failAt);
     after(() => {
@@ -107,6 +114,7 @@ function fixture(legacy, failAt, defer = false) {
     const reopen = (initialize = true) => {
         const data = load("services/localData.ts", {
             expo,
+            "@react-native-async-storage/async-storage": {__esModule: true, default: asyncStorage},
             "@/services/localDatabase": storage,
             "@/constants/platformIcons": {PLATFORM_ICON_KEYS: {PC: "pc", Other: "other"}},
         });
@@ -121,7 +129,7 @@ function fixture(legacy, failAt, defer = false) {
             await connection.closeAsync();
         }
     };
-    return {data: reopen(), reopen, failNext: db.failNext, saved, db, directory, fileSystem, storage, legacy: () => legacy};
+    return {data: reopen(), reopen, failNext: db.failNext, saved, db, directory, fileSystem, storage, preferences, legacy: () => legacy};
 }
 
 function mirrorFixture(data, readPage, recent = null) {
@@ -145,7 +153,8 @@ function mirrorFixture(data, readPage, recent = null) {
         "@/services/gamesCache": {getMirrorGames: () => recent, isLoadingGames: () => false},
         "@/services/localData": data,
         "@/services/supabase": {supabase},
-        "@/services/userGameRows": load("services/userGameRows.ts", {}),
+        "@/services/userGameRows": rows,
+        "@/common/StatusCommons": status,
     });
 }
 
@@ -238,6 +247,67 @@ test("A fresh cloud library avoids a second download and an unchanged mirror ski
     await mirror.syncLocalMirror("my-account", () => true);
     assert.equal(snapshot.document.games[0].title, "Cached");
     assert.equal(data.getLocalState().document.games[0].title, "Changed");
+});
+
+test("Local profile storage generations survive restarts and roll back failed replacements", async () => {
+    const {data, reopen, preferences, failNext} = fixture();
+    await data.loadLocalData();
+    assert.equal(data.getLocalState().resetRevision, 0);
+    await data.deleteLocalProfile();
+    assert.equal(data.getLocalState().resetRevision, 1);
+    assert.equal(preferences.get("gamenote.localResetRevision"), "1");
+    const restarted = reopen();
+    await restarted.loadLocalData();
+    assert.equal(restarted.getLocalState().resetRevision, 1);
+    await restarted.deleteLocalProfile();
+    assert.equal(restarted.getLocalState().resetRevision, 2);
+    await restarted.addLocalGame(game("Replace me"));
+    failNext();
+    await assert.rejects(restarted.deleteLocalProfile(), /disk/);
+    assert.equal(restarted.getLocalState().resetRevision, 2);
+    assert.equal(preferences.get("gamenote.localResetRevision"), "2");
+    const reopened = reopen();
+    await reopened.loadLocalData();
+    assert.equal(reopened.getLocalState().resetRevision, 2);
+});
+
+test("Mirror representation upgrades preserve local edits but real cloud edits still replace records", async () => {
+    const {data} = fixture();
+    const remote = {
+        id: "remote-game", title: "Cloud game", game_api_id: "72", status: "playing", notes: "Cloud notes",
+        start_date: "2026-01-02T23:30:00.000Z", progress_source: "PC", progress_unit: "achv",
+    };
+    const mirror = mirrorFixture(data, async table => ({
+        data: table === "games" ? [remote] : [], error: null,
+    }));
+    await mirror.syncLocalMirror("my-account", () => true, {name: ""});
+    const localId = data.getLocalState().document.games[0].db_id;
+    await data.updateLocalGame(localId, {notes: "Local draft", status: "paused"});
+    const mapped = rows.supabaseRowToGame(remote);
+    const legacyRecord = data.localGameFields(rows.legacySupabaseGame(mapped));
+    const legacyVersion = expo.uuid.v5(JSON.stringify({...legacyRecord, created_at: undefined, catalog_id: undefined}), expo.uuid.namespace.url);
+    await data.editLocalDocument(document => {
+        const saved = document.games.find(game => game.db_id === localId);
+        saved.start_date = "2026-01-03T23:30:00.000Z";
+        saved.progress_source = undefined;
+        saved.progress_unit = undefined;
+        document.mirrors["my-account"].games["remote-game"].version = legacyVersion;
+    });
+    await mirror.syncLocalMirror("my-account", () => true);
+    const upgraded = data.getLocalState().document;
+    assert.equal(upgraded.games[0].notes, "Local draft");
+    assert.equal(upgraded.games[0].status, "paused");
+    assert.equal(upgraded.games[0].start_date, "2026-01-03");
+    assert.equal(upgraded.games[0].progress_source, "PC");
+    assert.equal(upgraded.games[0].progress_unit, "achv");
+    assert.notEqual(upgraded.mirrors["my-account"].games["remote-game"].version, legacyVersion);
+    remote.title = "Changed cloud game";
+    remote.notes = "Cloud replacement";
+    await mirror.syncLocalMirror("my-account", () => true);
+    const replaced = data.getLocalState().document.games[0];
+    assert.equal(replaced.title, "Changed cloud game");
+    assert.equal(replaced.notes, "Cloud replacement");
+    assert.equal(replaced.status, "playing");
 });
 
 test("Cloud mirror copies the name once and keeps profile photos and independent records local", async () => {
@@ -569,7 +639,7 @@ function gameModal(data, original, initialParams) {
     const select = (label, value) => findElement(render(), node => node.type === "menu" && node.props.label === label).props.onSelect(value);
     const submit = () => action(original ? "editGame.saveA11y" : "addGame.addButton")();
     const setDate = (key, date) => findElement(render(), node =>
-        node.props?.accessibilityLabel === `editGame.${key}DateLabel`).props.onValueChange({}, date);
+        node.props?.accessibilityLabel?.startsWith(`editGame.${key}DateLabel`)).props.onValueChange({}, date);
     return {render, field, select, submit, params, alerts, setDate, dirtyStates};
 }
 
@@ -682,6 +752,42 @@ test("Late catalog platforms auto-select once without creating dirty state", asy
     assert.equal(record.progress_mode, "achievements_steam");
     assert.equal(record.progress_unit, "achv");
     assert.equal(record.progress_source, "PC");
+});
+
+test("Selecting the current platform preserves progress in add and edit forms", async () => {
+    const {data} = fixture();
+    const existing = await data.addLocalGame(game("Existing", {
+        platform: "PC", progress_mode: "achievements_steam", progress_unit: "achv", progress_source: "PC",
+        progress_value: 40, progress_total: 80,
+    }));
+    const edit = gameModal(data, existing);
+    edit.select("PC", "PC");
+    await edit.submit();
+    assert.equal((await data.loadLocalData()).games[0].progress_value, 40);
+    assert.equal((await data.loadLocalData()).games[0].progress_total, 80);
+
+    const add = gameModal(data, undefined, {game: JSON.stringify({
+        title: "Catalog", game_id: "igdb-1", catalogPlatforms: ["PC"],
+    })});
+    const numeric = () => {
+        const inputs = [];
+        const visit = node => {
+            if (!node || typeof node !== "object") return;
+            if (Array.isArray(node)) return node.forEach(visit);
+            if (node.props?.placeholder === "editGame.achievementPlaceholder") inputs.push(node);
+            visit(node.props?.children);
+        };
+        visit(add.render());
+        return inputs;
+    };
+    numeric()[0].props.onChangeText("40");
+    numeric()[1].props.onChangeText("80");
+    add.select("PC", "PC");
+    add.select("editGame.statusDefault", "playing");
+    await add.submit();
+    const added = (await data.loadLocalData()).games.find(item => item.title === "Catalog");
+    assert.equal(added.progress_value, 40);
+    assert.equal(added.progress_total, 80);
 });
 
 test("Rapid repeated add and edit presses perform only one mutation", async () => {
@@ -891,6 +997,7 @@ test("Search hides results from the previous profile before the new catalog resp
     let effect;
     let hookIndex = 0;
     const hooks = [];
+    const saves = [];
     const element = (type, props) => ({type, props});
     const {default: Search} = load("app/(tabs)/search/index.tsx", {
         react: {
@@ -902,7 +1009,10 @@ test("Search hides results from the previous profile before the new catalog resp
             useEffect: callback => { effect = callback; },
             useCallback: callback => callback,
             useMemo: callback => callback(),
-            useRef: initial => ({current: initial}),
+            useRef: initial => {
+                const index = hookIndex++;
+                return hooks[index] ?? (hooks[index] = {current: initial});
+            },
         },
         "react/jsx-runtime": {Fragment: "fragment", jsx: element, jsxs: element},
         "react-native": {TouchableOpacity: "button", StyleSheet: {create: value => value}},
@@ -912,10 +1022,11 @@ test("Search hides results from the previous profile before the new catalog resp
         "expo-router": {Stack: {Screen: "header"}, useRouter: () => ({}), useIsFocused: () => focused},
         "expo-router/react-navigation": {useFocusEffect() {}},
         "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
-        "@/hooks/useRecentSearches": {useRecentSearches: () => ({items: [], save() {}, remove() {}, clear() {}})},
+        "@/hooks/useRecentSearches": {useRecentSearches: () => ({items: [], save: value => saves.push(value), remove() {}, clear() {}})},
         "@/utils/gameLibrary": libraryUtils,
         "@/components/ScreenViewport": {ScreenFlatList: "catalog"},
         "@/components/GameLibraryList": {__esModule: true, default: "library"},
+        "@/components/OwnedGameChooser": {__esModule: true, default: "owned-chooser"},
         "@/constants/layout": {screenContent: {}},
         "@/constants/theme": {colors: {light: {}}},
         "@/context/localMode": {useLocalMode: () => ({activeSource, igdbConfigured: true})},
@@ -934,9 +1045,11 @@ test("Search hides results from the previous profile before the new catalog resp
     context.mock.timers.enable({apis: ["setTimeout"]});
     render();
     const stopCloud = effect();
+    findElement(render(), item => item.type === "header").props.options.headerSearchBarOptions.onSearchButtonPress();
     context.mock.timers.tick(400);
     await Promise.resolve();
     assert.deepEqual(catalog(), [{id: 42}]);
+    assert.deepEqual(saves, ["game"]);
 
     activeSource = "local";
     assert.deepEqual(catalog(), []);
@@ -987,6 +1100,8 @@ test("A referenced IGDB game can only be added after its details load successful
         "expo-symbols": {},
         "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
         "@/utils/format": {formatCalendarDate: () => ""},
+        "@/utils/platforms": load("utils/platforms.ts", {"@/common/ProgressSources": progress}),
+        "@/components/OwnedGameChooser": {__esModule: true, default: "owned-chooser"},
         "@/context/localMode": {useGamePresentation: () => ({isLocal: true, imageUrl: value => value})},
         "@/context/theme": {useTheme: () => ({themeColors: {}})},
         "@/components/ImageGallery": {},
@@ -1020,6 +1135,67 @@ test("A referenced IGDB game can only be added after its details load successful
     assert.equal(game.releaseDate, "2018-02-03");
     assert.equal(game.publisher, "Studio");
     assert.deepEqual(game.screenshot_urls, ["https://images.example/shot.jpg"]);
+});
+
+test("Cloud details keep Add with a valid fallback and tolerate malformed platforms", async () => {
+    const mount = (type, props) => ({type, props});
+    const hooks = [];
+    let index = 0;
+    const pushed = [];
+    let payload = {id: 71, name: "Example", platforms: {}};
+    const {default: Details} = load("app/(tabs)/search/rawg-details.tsx", {
+        "@/components/ScreenViewport": {ScreenViewport: "viewport", ScreenScrollView: "scroll"},
+        "@/constants/layout": {screenContent: {}},
+        "@/components/ScreenshotCarousel": {},
+        react: {
+            useState: initial => {
+                const hook = hooks[index++] ??= {value: initial};
+                return [hook.value, update => { hook.value = typeof update === "function" ? update(hook.value) : update; }];
+            },
+            useEffect: (effect, deps) => {
+                const slot = index++;
+                if (hooks[slot]?.deps.every((value, i) => value === deps[i])) return;
+                hooks[slot]?.cleanup?.();
+                hooks[slot] = {deps, cleanup: effect()};
+            },
+        },
+        "react/jsx-runtime": {jsx: mount, jsxs: mount, Fragment: "fragment"},
+        "react-native": {Pressable: "pressable", StyleSheet: {create: value => value}},
+        "expo-router": {
+            Stack: {Screen: "screen"}, useRouter: () => ({push: value => pushed.push(value)}),
+            useSegments: () => ["(tabs)", "search"],
+            useLocalSearchParams: () => ({game: JSON.stringify(payload)}),
+        },
+        "expo-image": {}, "expo-symbols": {},
+        "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
+        "@/utils/format": {formatCalendarDate: () => ""},
+        "@/utils/platforms": platformUtils,
+        "@/components/OwnedGameChooser": {__esModule: true, default: "owned-chooser"},
+        "@/context/localMode": {useGamePresentation: () => ({isLocal: false, imageUrl: value => value})},
+        "@/context/theme": {useTheme: () => ({theme: "light", themeColors: {}})},
+        "@/components/ImageGallery": {},
+        "@/services/gamesApi": {
+            getGameDetails: async () => null,
+            getGameScreenshots: async () => [],
+            getGameSeries: async () => ({results: []}),
+        },
+        "@/services/igdbApi": {},
+        "@/hooks/useUserGames": {useUserGames: () => ({games: []})},
+    });
+    const render = () => { index = 0; return Details(); };
+    const button = (tree, label) => findElement(tree, node => node.type === "pressable"
+        && findElement(node, child => child.props?.children === label));
+    render();
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    const add = button(render(), "addGame.title");
+    assert.ok(add);
+    add.props.onPress();
+    const game = JSON.parse(pushed[0].params.game);
+    assert.equal(game.title, "Example");
+    assert.deepEqual(game.catalogPlatforms, []);
+    payload = {id: 71, platforms: []};
+    assert.equal(button(render(), "addGame.title"), undefined);
 });
 
 test("A local game edit saves by database ID when the catalog ID is empty", async () => {

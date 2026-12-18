@@ -36,47 +36,69 @@ export function useRecentSearches(owner: string) {
     const stateRef = useRef(state);
     const pending = useRef<PendingChange[]>([]);
     const loadedOwner = useRef<string | null>(null);
+    const hydrations = useRef(new Map<string, Promise<void>>());
+    const writes = useRef<Promise<void>>(Promise.resolve());
+    const activeOwner = useRef(owner);
+    const mounted = useRef(false);
+    activeOwner.current = owner;
     stateRef.current = state;
     const items = state.owner === owner ? state.items : [];
 
-    useEffect(() => {
-        let active = true;
-        loadedOwner.current = null;
-        AsyncStorage.getItem(key).then(saved => {
-            if (!active) return;
-            const changes = pending.current.filter(item => item.owner === owner);
-            const items = replayQueries(saved, changes.map(item => item.change));
-            pending.current = pending.current.filter(item => item.owner !== owner);
-            loadedOwner.current = owner;
-            const next = {owner, items};
-            stateRef.current = next;
-            setState(next);
-            if (changes.length) AsyncStorage.setItem(key, JSON.stringify(items)).catch(() => {});
-        }).catch(() => {
-            if (!active) return;
-            pending.current = pending.current.filter(item => item.owner !== owner);
-            loadedOwner.current = owner;
-            if (stateRef.current.owner === owner) return;
-            const next = {owner, items: []};
-            stateRef.current = next;
-            setState(next);
+    const persist = useCallback((storageKey: string, value: string[], remove = false) => {
+        writes.current = writes.current.catch(() => {}).then(() => remove
+            ? AsyncStorage.removeItem(storageKey)
+            : AsyncStorage.setItem(storageKey, JSON.stringify(value)));
+        return writes.current;
+    }, []);
+
+    const hydrate = useCallback((currentOwner: string, storageKey: string) => {
+        const existing = hydrations.current.get(currentOwner);
+        if (existing) return existing;
+        const request: Promise<void> = AsyncStorage.getItem(storageKey).then(saved => {
+            const changes = pending.current.filter(item => item.owner === currentOwner);
+            const nextItems = replayQueries(saved, changes.map(item => item.change));
+            pending.current = pending.current.filter(item => item.owner !== currentOwner);
+            if (activeOwner.current === currentOwner) {
+                loadedOwner.current = currentOwner;
+                if (mounted.current) {
+                    const next = {owner: currentOwner, items: nextItems};
+                    stateRef.current = next;
+                    setState(next);
+                }
+            }
+            if (changes.length) void persist(storageKey, nextItems).catch(() => {});
+        }, error => {
+            if (activeOwner.current === currentOwner) loadedOwner.current = null;
+            throw error;
+        }).finally(() => {
+            if (hydrations.current.get(currentOwner) === request) hydrations.current.delete(currentOwner);
         });
-        return () => {
-            active = false;
-            if (loadedOwner.current === owner) loadedOwner.current = null;
-            pending.current = pending.current.filter(item => item.owner !== owner);
-        };
-    }, [key, owner]);
+        hydrations.current.set(currentOwner, request);
+        return request;
+    }, [persist]);
+
+    useEffect(() => {
+        mounted.current = true;
+        return () => { mounted.current = false; };
+    }, []);
+
+    useEffect(() => {
+        void hydrate(owner, key).catch(() => {});
+    }, [hydrate, key, owner]);
 
     const update = useCallback((change: QueryChange) => {
-        if (loadedOwner.current !== owner) pending.current.push({owner, change});
+        const loaded = loadedOwner.current === owner && activeOwner.current === owner;
+        if (!loaded) {
+            pending.current.push({owner, change});
+            void hydrate(owner, key).catch(() => {});
+        }
         const previous = stateRef.current;
         const current = previous.owner === owner ? previous.items : [];
         const next = {owner, items: change(current)};
         stateRef.current = next;
         setState(next);
-        AsyncStorage.setItem(key, JSON.stringify(next.items)).catch(() => {});
-    }, [key, owner]);
+        if (loaded) void persist(key, next.items).catch(() => {});
+    }, [hydrate, key, owner, persist]);
 
     const save = useCallback((value: string) => {
         update(current => addRecentQuery(current, value));
@@ -85,13 +107,16 @@ export function useRecentSearches(owner: string) {
         update(current => current.filter(item => item !== value));
     }, [update]);
     const clear = useCallback(() => {
-        const change = () => [];
-        if (loadedOwner.current !== owner) pending.current.push({owner, change});
+        const loaded = loadedOwner.current === owner && activeOwner.current === owner;
+        if (!loaded) {
+            pending.current.push({owner, change: () => []});
+            void hydrate(owner, key).catch(() => {});
+        }
         const next = {owner, items: []};
         stateRef.current = next;
         setState(next);
-        AsyncStorage.removeItem(key).catch(() => {});
-    }, [key, owner]);
+        void persist(key, [], true).catch(() => {});
+    }, [hydrate, key, owner, persist]);
 
     return {items, save, remove, clear};
 }

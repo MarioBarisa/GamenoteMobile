@@ -6,7 +6,7 @@ import {useTheme} from "@/context/theme";
 import {colors} from "@/constants/theme";
 import {useGroups} from "@/context/GroupsContext";
 import GroupPoster from "@/components/GroupPoster";
-import {Pressable, StyleSheet, Text, View} from "react-native";
+import {ActivityIndicator, Pressable, StyleSheet, Text, View} from "react-native";
 import {useUserGames} from "@/hooks/useUserGames";
 import {useMemo, useRef, useState} from "react";
 import {SymbolView} from "expo-symbols";
@@ -33,9 +33,9 @@ export default function GroupDetail() {
     const {theme} = useTheme();
     const {platformStyle} = useGamePresentation();
     const t = colors[theme];
-    const {groups, getGamesInGroup} = useGroups();
+    const {groups, getGamesInGroup, isLoading: groupsLoading, error: groupsError, refreshGroups} = useGroups();
     const router = useRouter();
-    const {games: allGames} = useUserGames();
+    const {games: allGames, isLoading: gamesLoading, error: gamesError, refresh: refreshGames} = useUserGames();
     const [search, setSearch] = useState("");
     const [sort, setSort] = useState<GroupSort>("default");
     const searchBarRef = useRef<SearchBarCommands | null>(null);
@@ -69,10 +69,24 @@ export default function GroupDetail() {
         setSearch("");
         searchBarRef.current?.clearText();
     };
+    const loading = groupsLoading || gamesLoading;
+    const loadError = groupsError || gamesError;
+    const retry = () => { void Promise.allSettled([refreshGames(), refreshGroups()]); };
+    const errorBanner = loadError ? <View style={{alignItems: "center", padding: 16, gap: 8}}>
+        <Text accessibilityRole="alert" style={{color: t.destructive, textAlign: "center"}}>{tr("groups.loadError")}</Text>
+        <Pressable accessibilityRole="button" onPress={retry} style={styles.emptyAction}>
+            <Text style={{color: t.accent, fontWeight: "700"}}>{tr("groups.retry")}</Text>
+        </Pressable>
+    </View> : null;
 
     if (!group) {
         return <ScreenViewport backgroundColor={t.background} style={{justifyContent: "center", alignItems: "center"}}>
-            <Text style={{color: t.text}}>{tr("groups.notFound")}</Text>
+            {groupsLoading ? <ActivityIndicator color={t.accent}/> : <>
+                <Text style={{color: loadError ? t.destructive : t.text}}>{tr(loadError ? "groups.loadError" : "groups.notFound")}</Text>
+                {loadError && <Pressable accessibilityRole="button" onPress={retry} style={styles.emptyAction}>
+                    <Text style={{color: t.accent, fontWeight: "700"}}>{tr("groups.retry")}</Text>
+                </Pressable>}
+            </>}
         </ScreenViewport>;
     }
 
@@ -112,6 +126,7 @@ export default function GroupDetail() {
             data={visibleGames} keyExtractor={game => game.db_id ?? game.game_id}
             keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
             ListHeaderComponent={<>
+                {errorBanner}
                 <View style={styles.ratingRow}>
                     {group.type && <Text style={{color: t.text, fontSize: 18, marginTop: 14, fontWeight: "700"}}>
                         <Text style={{color: t.secondaryText}}>{tr("groups.typeLabel")}</Text>{group.type}
@@ -150,15 +165,17 @@ export default function GroupDetail() {
                 </Text>
             </>}
             ListEmptyComponent={<View style={styles.empty}>
-                <SymbolView name={search ? "magnifyingglass" : "tray"} style={{width: 32, height: 32}} tintColor={t.secondaryText}/>
-                <Text style={{color: t.text, fontSize: 17, fontWeight: "700", textAlign: "center"}}>
-                    {tr(search ? "groups.emptyFiltered" : "groups.emptyGames")}
-                </Text>
-                {search ? <Pressable accessibilityRole="button" onPress={clearSearch} style={styles.emptyAction}>
-                    <Text style={{color: t.accent, fontWeight: "700"}}>{tr("groups.clearSearch")}</Text>
-                </Pressable> : <Pressable accessibilityRole="button" onPress={() => router.push(editHref)} style={styles.emptyAction}>
-                    <Text style={{color: t.accent, fontWeight: "700"}}>{tr("groups.addGames")}</Text>
-                </Pressable>}
+                {loading ? <ActivityIndicator color={t.accent}/> : loadError ? null : <>
+                    <SymbolView name={search ? "magnifyingglass" : "tray"} style={{width: 32, height: 32}} tintColor={t.secondaryText}/>
+                    <Text style={{color: t.text, fontSize: 17, fontWeight: "700", textAlign: "center"}}>
+                        {tr(search ? "groups.emptyFiltered" : "groups.emptyGames")}
+                    </Text>
+                    {search ? <Pressable accessibilityRole="button" onPress={clearSearch} style={styles.emptyAction}>
+                        <Text style={{color: t.accent, fontWeight: "700"}}>{tr("groups.clearSearch")}</Text>
+                    </Pressable> : <Pressable accessibilityRole="button" onPress={() => router.push(editHref)} style={styles.emptyAction}>
+                        <Text style={{color: t.accent, fontWeight: "700"}}>{tr("groups.addGames")}</Text>
+                    </Pressable>}
+                </>}
             </View>}
             renderItem={({item: game}) => {
                 const platform = platformStyle(game.platform);

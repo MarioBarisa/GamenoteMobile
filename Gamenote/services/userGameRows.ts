@@ -31,7 +31,15 @@ function parseSeries(raw: any): SeriesGame[] | undefined {
   return undefined;
 }
 
-export function supabaseRowToGame(row: any): Game {
+const legacyGames = new WeakMap<Game, Game>();
+
+function legacyCalendarDate(value: unknown) {
+  if (!value) return undefined;
+  const date = new Date(value as string);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+function mapSupabaseRow(row: any, legacy = false): Game {
   let status = row.status;
   if (!status && row.currently_playing === true) {
     status = 'playing';
@@ -59,14 +67,26 @@ export function supabaseRowToGame(row: any): Game {
     background_image: row.background_image ?? undefined,
     screenshot_urls: parseStringArray(row.screenshot_urls),
     play_time: row.play_time ?? 0,
-    start_date: calendarDate(row.start_date),
-    end_date: calendarDate(row.end_date),
+    start_date: legacy ? legacyCalendarDate(row.start_date) : calendarDate(row.start_date),
+    end_date: legacy ? legacyCalendarDate(row.end_date) : calendarDate(row.end_date),
     progress_value: row.progress_value ?? 0,
     progress_total: row.progress_total ?? 100,
     progress_mode: row.progress_mode ?? undefined,
-    progress_unit: row.progress_unit ?? undefined,
-    progress_source: row.progress_source ?? undefined,
+    ...(!legacy ? {
+      progress_unit: row.progress_unit ?? undefined,
+      progress_source: row.progress_source ?? undefined,
+    } : {}),
   };
+}
+
+export function supabaseRowToGame(row: any): Game {
+  const game = mapSupabaseRow(row);
+  legacyGames.set(game, mapSupabaseRow(row, true));
+  return game;
+}
+
+export function legacySupabaseGame(game: Game) {
+  return legacyGames.get(game);
 }
 
 const GAME_TO_DB: Record<string, string> = {

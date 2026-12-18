@@ -11,7 +11,7 @@ import * as Haptics from 'expo-haptics';
 import {useTranslation} from "react-i18next";
 import SelectMenu from "@/components/SelectMenu";
 import PlatformIcon from "@/components/PlatformIcon";
-import {filterLibrary, libraryCounts, SORT_OPTIONS, sortGames, type LibraryFilter, type SortOption} from "@/utils/gameLibrary";
+import {filterLibrary, libraryCounts, parseLibraryFilter, SORT_OPTIONS, sortGames, type LibraryFilter, type SortOption} from "@/utils/gameLibrary";
 import {usePersistentSort} from "@/hooks/usePersistentSort";
 import {useAuth} from "@/context/auth";
 import {useLocalMode} from "@/context/localMode";
@@ -42,7 +42,7 @@ export default function FavoritesScreen() {
     const {activeSource, resetRevision} = useLocalMode();
     const {games, deleteGame, refresh, isLoading, error} = useUserGames();
     const [refreshing, setRefreshing] = useState(false);
-    const owner = `${activeSource}:${user?.id ?? "guest"}:${resetRevision}`;
+    const owner = `${activeSource}:${user?.id ?? "guest"}:${activeSource === "local" ? resetRevision : 0}`;
     const [filterState, setFilterState] = useState<{owner: string; platform: string | null; status: LibraryFilter | null}>(
         {owner, platform: null, status: null},
     );
@@ -66,9 +66,10 @@ export default function FavoritesScreen() {
         if (params.status === undefined && params.sort === undefined && params.platform === undefined) return;
         const timer = setTimeout(() => {
             if (params.status !== undefined) {
-                setStatusFilter(params.status === "all" ? null : params.status as LibraryFilter);
+                const status = parseLibraryFilter(params.status);
+                if (status !== undefined) setStatusFilter(status);
             }
-            if (params.platform !== undefined) setPlatformFilter(params.platform === "all" ? null : params.platform);
+            if (typeof params.platform === "string") setPlatformFilter(params.platform === "all" ? null : params.platform);
             if (params.sort !== undefined && SORT_OPTIONS.includes(params.sort as SortOption)) {
                 selectSort(params.sort as SortOption, false);
             }

@@ -51,6 +51,12 @@ export default function GroupsIndex() {
             }
             data={groups}
             keyExtractor={group => group.id}
+            ListHeaderComponent={groups.length > 0 && loadError ? <View style={{alignItems: "center", padding: 16, gap: 8}}>
+                <Text accessibilityRole="alert" style={{color: t.destructive, textAlign: "center"}}>{tr("groups.loadError")}</Text>
+                <Pressable accessibilityRole="button" onPress={retry} style={{minHeight: 44, justifyContent: "center"}}>
+                    <Text style={{color: t.accent, fontWeight: "700"}}>{tr("groups.retry")}</Text>
+                </Pressable>
+            </View> : undefined}
             ListEmptyComponent={<View style={{alignItems: "center", justifyContent: "center", padding: 32, gap: 12, flexGrow: 1}}>
                 {isLoadingGroups || isLoadingGames ? <ActivityIndicator color={t.accent}/> : loadError ? <>
                     <Text accessibilityRole="alert" style={{color: t.destructive, textAlign: "center"}}>{tr("groups.loadError")}</Text>
