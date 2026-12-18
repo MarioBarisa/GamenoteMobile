@@ -1,5 +1,5 @@
-import {useState} from "react";
-import {ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, View} from "react-native";
+import {useEffect, useRef, useState, type ComponentRef} from "react";
+import {ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, TextInput, View} from "react-native";
 import {useTranslation} from "react-i18next";
 import {useAuth} from "@/context/auth";
 import {useLocalMode} from "@/context/localMode";
@@ -20,12 +20,19 @@ export default function MfaSignInModal() {
     const {scrollProps, fieldProps} = useTotpKeyboardScroll(phase === "mfa" && !useRecovery);
     const [retryRecovery, setRetryRecovery] = useState(false);
     const [busy, setBusy] = useState(false);
+    const busyRef = useRef(false);
+    const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+    const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [error, setError] = useState("");
+    useEffect(() => () => {
+        if (focusTimer.current) clearTimeout(focusTimer.current);
+    }, []);
     const factor = totpFactors.find(item => item.id === selectedFactor) ?? totpFactors[0];
     const canRecover = /^[0-9a-f]{32}$/i.test(code.replace(/[\s-]/g, ""));
 
     const submit = async () => {
-        if (busy) return;
+        if (busyRef.current) return;
+        busyRef.current = true;
         Keyboard.dismiss();
         setError("");
         setBusy(true);
@@ -41,13 +48,20 @@ export default function MfaSignInModal() {
             if (failure instanceof Error && failure.message === "recoveryRefresh") setRetryRecovery(true);
             const wrongRecovery = useRecovery && failure instanceof Error && failure.message === "code";
             setError(wrongRecovery || isInvalidTotp(failure) ? "mfa.invalidCode" : "mfa.unavailable");
+            if (!useRecovery) {
+                if (focusTimer.current) clearTimeout(focusTimer.current);
+                focusTimer.current = setTimeout(() => inputRef.current?.focus(), 0);
+            }
         } finally {
             setCode("");
+            busyRef.current = false;
             setBusy(false);
         }
     };
 
     const cancel = async () => {
+        if (busyRef.current) return;
+        busyRef.current = true;
         setCode("");
         setBusy(true);
         setError("");
@@ -56,11 +70,14 @@ export default function MfaSignInModal() {
         } catch {
             setError("mfa.unavailable");
         } finally {
+            busyRef.current = false;
             setBusy(false);
         }
     };
 
     const openLocalLibrary = async () => {
+        if (busyRef.current) return;
+        busyRef.current = true;
         Keyboard.dismiss();
         setBusy(true);
         setError("");
@@ -69,6 +86,7 @@ export default function MfaSignInModal() {
         } catch {
             setError("screens.localMode.storageError");
         } finally {
+            busyRef.current = false;
             setBusy(false);
         }
     };
@@ -104,10 +122,11 @@ export default function MfaSignInModal() {
                     <ModalInput accessibilityLabel={t("mfa.recoveryCode")} placeholder={t("mfa.recoveryCode")}
                                 value={code} onChangeText={setCode} textContentType="none" autoComplete="off" autoCapitalize="none"
                                 autoCorrect={false} spellCheck={false} editable={!busy}/>
-                ) : <TotpCodeInput {...fieldProps} autoFocus value={code} onChange={setCode} disabled={busy}/>}
+                ) : <TotpCodeInput {...fieldProps} inputRef={inputRef} autoFocus value={code} onChange={setCode} disabled={busy}
+                              error={error === "mfa.invalidCode"}/>}
                 <ModalButton label={t(retryRecovery ? "mfa.retry" : "mfa.verify")}
                              onPress={submit} busy={busy}
-                             disabled={useRecovery ? !canRecover && !retryRecovery : code.length !== 6}/>
+                             disabled={useRecovery ? !canRecover && !retryRecovery : code.length !== 6 || !factor}/>
                 {!retryRecovery && <ModalButton secondary label={t(useRecovery ? "mfa.useTotp" : "mfa.useRecovery")}
                                                 onPress={() => {
                                                     setCode("");

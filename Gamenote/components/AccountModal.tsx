@@ -1,6 +1,6 @@
 import type {ComponentPropsWithRef, ReactNode} from "react";
 import {screenContent} from "@/constants/layout";
-import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, type TextInputProps} from "react-native";
+import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput} from "react-native";
 import {useTheme} from "@/context/theme";
 import PasswordInput from "@/components/PasswordInput";
 
@@ -33,7 +33,7 @@ export function ModalText({children, error = false}: {children: ReactNode; error
     );
 }
 
-export function ModalInput(props: TextInputProps) {
+export function ModalInput(props: ComponentPropsWithRef<typeof TextInput>) {
     const {themeColors} = useTheme();
     const Input = props.secureTextEntry ? PasswordInput : TextInput;
     return <Input placeholderTextColor={themeColors.secondaryText}

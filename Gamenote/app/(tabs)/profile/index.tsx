@@ -19,6 +19,7 @@ import {ACCOUNT_SECURED_COLOR} from "@/constants/theme";
 import {hasPlatinum} from "@/utils/profileAchievements";
 import LocalModeEntry from "@/components/LocalModeEntry";
 import PasswordInput from "@/components/PasswordInput";
+import {formatPlaytime} from "@/utils/format";
 
 
 function StatCard({  // reusable za stats
@@ -54,7 +55,7 @@ function StatCard({  // reusable za stats
 
 // noinspection JSUnusedGlobalSymbols
 export default function FavoritesScreen() {
-    const {t: tr} = useTranslation();
+    const {t: tr, i18n} = useTranslation();
     const {loggedIn, user, username, signIn, signOut, totpFactors, refreshSecurity, openRecoveredProfile, openProfileAfterSignIn, acknowledgeProfile} = useAuth();
     const {activeSource, document, avatar: avatarBytes, storageError, returnToCloudProfile, setReturnToCloudProfile} = useLocalMode();
     const {claimLocalModeOnboarding} = useSettings();
@@ -113,8 +114,9 @@ export default function FavoritesScreen() {
 
         let totalPlaytime = 0;
         let finishedGames = 0;
+        let playingGames = 0;
 
-        let favoriteGameTitle = "N/A";
+        let favoriteGameTitle = tr("gameDetails.notAvailable");
         let maxPlaytime = -1;
 
         const highRatedGenreCount = new Map<string, number>();
@@ -128,6 +130,7 @@ export default function FavoritesScreen() {
             if (game.status === "completed") {
                 finishedGames += 1;
             }
+            if (game.status === "playing") playingGames += 1;
 
             // Najvise sati = omiljena igra
             if (playTime > maxPlaytime) {
@@ -152,7 +155,7 @@ export default function FavoritesScreen() {
 
         const completionRate = totalGames > 0 ? Math.round((finishedGames / totalGames) * 100) : 0;
 
-        let favoriteGenre = "N/A";
+        let favoriteGenre = tr("gameDetails.notAvailable");
         let favoriteGenreCount = 0;
         for (const [genre, count] of highRatedGenreCount.entries()) {
             if (count > favoriteGenreCount) {
@@ -161,7 +164,7 @@ export default function FavoritesScreen() {
             }
         }
 
-        const avgPlaytime = totalGames > 0 ? Math.round(totalPlaytime / totalGames) : 0;
+        const avgPlaytime = totalGames > 0 ? totalPlaytime / totalGames : 0;
 
         const funFact =
             totalGames > 0
@@ -172,6 +175,7 @@ export default function FavoritesScreen() {
             totalGames,
             totalPlaytime,
             finishedGames,
+            playingGames,
             completionRate,
             favoriteGameTitle,
             favoriteGenre,
@@ -264,7 +268,7 @@ export default function FavoritesScreen() {
                         />
                         <StatCard
                             label={tr("profile.hoursPlayed")}
-                            value={`${userInfo.totalPlaytime}h`}
+                            value={formatPlaytime(userInfo.totalPlaytime, i18n.language)}
                             valueColor="#6476ff"
                             symbolName="clock.fill"
                             symbolColor="#6476ff"
@@ -288,16 +292,16 @@ export default function FavoritesScreen() {
                         />
                         <StatCard
                             label={tr("profile.avgPlaytime")}
-                            value={`${userInfo.avgPlaytime}h`}
+                            value={formatPlaytime(userInfo.avgPlaytime, i18n.language)}
                             valueColor="#fb2b61"
                             symbolName="chart.bar.fill"
                             symbolColor="#fb2b61"
                         />
                         <StatCard
-                            label={tr("profile.inDays")}
-                            value={`${(userInfo.totalPlaytime / 24).toFixed(1)}d`}
+                            label={tr("profile.playing")}
+                            value={String(userInfo.playingGames)}
                             valueColor="#fb9207"
-                            symbolName="calendar"
+                            symbolName="play.circle.fill"
                             symbolColor="#fb9207"
                         />
                     </View>

@@ -56,14 +56,16 @@ function useLibrary() {
         else setDemoGames(PLACEHOLDER_GAMES);
     }, [isLocal, userId, refreshCloud]);
 
-    const addGame = useCallback(async (game: Game, groupIds?: string[], photos?: LocalPhotoChanges): Promise<void> => {
-        if (isLocal) {
-            await addLocalGame(game, groupIds, photos);
-            return;
+    const addGame = useCallback(async (game: Game, groupIds?: string[], photos?: LocalPhotoChanges): Promise<Game> => {
+        if (isLocal) return addLocalGame(game, groupIds, photos);
+        if (!userId) {
+            const record = {...game, db_id: game.db_id ?? `demo-${Date.now()}`};
+            setDemoGames(games => [...games, record]);
+            return record;
         }
-        if (!userId) return;
 
         const row = gameToSupabaseRow({...game, user_id: userId});
+        let inserted: Game | undefined;
         await writeGames(userId, games => [...games, game], async signal => {
             const {data, error} = await supabase.from('games').insert(row)
                 .select(USER_GAME_COLUMNS).abortSignal(signal).single();
@@ -71,17 +73,23 @@ function useLibrary() {
                 console.error('Failed to add game:', error);
                 throw error;
             }
-            const inserted = supabaseRowToGame(data);
-            return games => games.some(item => item.db_id === inserted.db_id)
-                ? games.map(item => item.db_id === inserted.db_id ? inserted : item)
-                : [...games, inserted];
+            inserted = supabaseRowToGame(data);
+            return games => games.some(item => item.db_id === inserted!.db_id)
+                ? games.map(item => item.db_id === inserted!.db_id ? inserted! : item)
+                : [...games, inserted!];
         });
+        if (!inserted) throw new Error("Game not inserted");
         requestMirrorRefresh();
+        return inserted;
     }, [isLocal, userId, requestMirrorRefresh]);
 
     const updateGame = useCallback(async (gameId: string, updates: Partial<Game>, groupChanges?: {add: string[]; remove: string[]}, photos?: LocalPhotoChanges): Promise<void> => {
         if (isLocal) return updateLocalGame(gameId, updates, groupChanges, photos);
-        if (!userId) return;
+        if (!userId) {
+            setDemoGames(games => games.map(game => game.db_id === gameId || (!game.db_id && game.game_id === gameId)
+                ? {...game, ...updates, db_id: game.db_id ?? `demo-${game.game_id}`} : game));
+            return;
+        }
 
         const row = partialGameToSupabaseRow(updates);
         await writeGames(userId, games => games.map(game => game.db_id === gameId ? {...game, ...updates} : game), async signal => {

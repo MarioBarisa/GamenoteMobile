@@ -3,21 +3,26 @@ import {screenContent} from "@/constants/layout";
 import {ScreenScrollView, ScreenViewport} from "@/components/ScreenViewport";
 import ScreenshotCarousel from "@/components/ScreenshotCarousel";
 import {useGamePresentation} from "@/context/localMode";
-import {useLocalSearchParams, Stack, Link, useRouter, useSegments} from "expo-router";
-import {useState} from "react";
+import {useLocalSearchParams, Stack, useRouter, useSegments} from "expo-router";
+import {useEffect, useRef, useState} from "react";
 import {Image} from "expo-image";
-import {StyleSheet, Text, View, Pressable, Share} from "react-native";
+import {AccessibilityInfo, StyleSheet, Text, View, Pressable, Share} from "react-native";
+import * as Clipboard from "expo-clipboard";
+import * as Haptics from "expo-haptics";
 import ImageGallery from "@/components/ImageGallery";
 import {Game} from "@/common/Game";
 import {SeriesGame} from "@/common/GameSeries";
 import {useTheme} from "@/context/theme";
 import {colors} from "@/constants/theme";
 import {SymbolView} from "expo-symbols";
-import {gameDate, STATUS_CONFIG} from "@/common/StatusCommons";
+import {STATUS_CONFIG} from "@/common/StatusCommons";
+import {formatCalendarDate, formatPlaytime} from "@/utils/format";
+import {selectDetailsGame, validRating} from "@/utils/gameLibrary";
 import {isProgressModeKey, PROGRESS_MODE_MAP, progressLabel, progressColor} from "@/common/ProgressSources";
 import {useTranslation} from "react-i18next";
 import {useUserGames} from "@/hooks/useUserGames";
 import {useGroups} from "@/context/GroupsContext";
+import OwnedGameChooser from "@/components/OwnedGameChooser";
 
 function getPrequelAndSequel(series: SeriesGame[], currentReleaseDate: string): { prequel?: SeriesGame; sequel?: SeriesGame } {
   const sorted = [...series].sort((a, b) => {
@@ -57,13 +62,21 @@ function getPrequelAndSequel(series: SeriesGame[], currentReleaseDate: string): 
 }
 
 export default function GameDetailsScreen() {
-    const {t: tr} = useTranslation();
+    const {t: tr, i18n} = useTranslation();
     const {theme} = useTheme();
     const t = colors[theme];
     const [contentWidth, setContentWidth] = useState(0);
     const isLargeScreen = contentWidth >= 400;
     const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+    const [ownedChoices, setOwnedChoices] = useState<Game[] | null>(null);
     const [showDetails, setShowDetails] = useState<boolean>(false);
+    const [expandedNotesFor, setExpandedNotesFor] = useState<string | null>(null);
+    const [truncatedNotesFor, setTruncatedNotesFor] = useState<string | null>(null);
+    const [copiedField, setCopiedField] = useState<string | null>(null);
+    const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(() => () => {
+        if (copyTimer.current) clearTimeout(copyTimer.current);
+    }, []);
     const {game: gameParam} = useLocalSearchParams<{ game: string }>()
     const {games: userGames} = useUserGames();
     const {isLocal, imageUrl, platformStyle, trackers} = useGamePresentation();
@@ -79,7 +92,7 @@ export default function GameDetailsScreen() {
             return null;
         }
     })();
-    const game = isLocal ? userGames.find(entry => entry.db_id === parsed?.db_id) : parsed;
+    const game = selectDetailsGame(userGames, parsed, isLocal);
     const {photos, failed} = useLocalScreenshots(isLocal ? game ?? undefined : undefined);
     if (!game) {
         return (
@@ -89,14 +102,39 @@ export default function GameDetailsScreen() {
         )
     }
 
+    const gameKey = game.db_id ?? game.game_id;
+    const notesExpanded = expandedNotesFor === gameKey;
+    const notesTruncated = truncatedNotesFor === gameKey;
+    const editField = (focus?: string) => router.push({
+        pathname: "/(modals)/modalEdit",
+        params: {game: JSON.stringify(game), ...(focus ? {focus} : {})},
+    });
+    const copyValue = async (field: string, value: string) => {
+        try {
+            await Clipboard.setStringAsync(value);
+            setCopiedField(field);
+            if (copyTimer.current) clearTimeout(copyTimer.current);
+            copyTimer.current = setTimeout(() => setCopiedField(null), 1600);
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            AccessibilityInfo.announceForAccessibility(tr("gameDetails.copied"));
+        } catch {
+            setCopiedField(null);
+            AccessibilityInfo.announceForAccessibility(tr("gameDetails.copyError"));
+        }
+    };
+
+    const openOwnedGames = (matches: Game[]) => {
+      if (matches.length > 1) {
+        setOwnedChoices(matches);
+        return;
+      }
+      if (matches[0]) router.push({pathname: `/(tabs)/${tab}/details`, params: {game: JSON.stringify(matches[0])}});
+    };
     const navigateToReferencedGame = (seriesItem: SeriesGame) => {
       const id = isLocal && String(game.game_id).startsWith("igdb-") ? `igdb-${seriesItem.id}` : String(seriesItem.id);
-      const matched = userGames.find(g => g.game_id === id);
-      if (matched) {
-        router.push({
-          pathname: `/(tabs)/${tab}/details`,
-          params: {game: JSON.stringify(matched)},
-        });
+      const matched = userGames.filter(g => g.game_id === id);
+      if (matched.length) {
+        openOwnedGames(matched);
       } else {
         router.push({
           pathname: '/(tabs)/search/rawg-details',
@@ -110,6 +148,13 @@ export default function GameDetailsScreen() {
     const galleryImages = [...new Set((game.screenshot_urls ?? []).flatMap(url => imageUrl(url) || []))];
     for (const photo of photos) galleryImages.push(photo.uri);
     const platform = platformStyle(game.platform);
+    const platformValue = platform ? (typeof game.play_time === 'number'
+        ? tr('gameCard.playtimeOnPlatform', {hours: formatPlaytime(game.play_time, i18n.language), platform: platform.label})
+        : tr('gameCard.onPlatform', {platform: platform.label})) : "";
+    const datesValue = [
+        game.start_date ? `${tr("gameDetails.startLabel")}${formatCalendarDate(game.start_date, i18n.language)}` : "",
+        game.end_date ? `${tr("gameDetails.endLabel")}${formatCalendarDate(game.end_date, i18n.language)}` : tr("gameDetails.now"),
+    ].filter(Boolean).join(" · ");
     const tracker = trackers?.find(item => item.key === game.progress_mode);
     const prColor = tracker?.color ?? progressColor(game.progress_value, game.progress_total);
 
@@ -141,34 +186,25 @@ export default function GameDetailsScreen() {
                     title: game.title,
                     headerBackTitle: tr("common.back"),
                     headerRight: () => (<View style={{flexDirection: 'row', alignItems: 'center', gap: 4}}>
-                            <Link
-                                href={{pathname: "/(modals)/modalEdit", params: {game: isLocal ? JSON.stringify(game) : gameParam}}}
-                                asChild
-                            >
-                                <Pressable accessibilityLabel={tr("gameDetails.editA11y")} hitSlop={10} style={{marginRight: 6, marginLeft: 4}}>
-                                    <SymbolView
-                                        name="square.and.pencil"
-                                        style={{width: 32, height: 32}}
-                                        tintColor={t.text}
-                                    />
-                                </Pressable>
-                            </Link>
+                            <Pressable accessibilityLabel={tr("gameDetails.editA11y")} hitSlop={10}
+                                       onPress={() => editField()} style={{marginRight: 6, marginLeft: 4, minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center"}}>
+                                <SymbolView name="square.and.pencil" style={{width: 32, height: 32}} tintColor={t.text}/>
+                            </Pressable>
 
                             {!isLocal && <Pressable
                                 accessibilityLabel={tr("gameDetails.shareA11y")}
+                                accessibilityHint={tr("gameDetails.copyLink")}
                                 hitSlop={10}
                                 onPress={() => {
                                     const shareUrl = `https://gamenote.eu/shared?id=${game.game_id}`;
-                                    const message = tr('gameDetails.shareText', {
-                                        gameName: game.title,
-                                        shareUrl,
-                                    });
-                                    Share.share({ message });
+                                    const message = tr('gameDetails.shareText', {gameName: game.title, shareUrl});
+                                    Share.share({message});
                                 }}
-                                style={{marginRight: 6, marginLeft: 4}}
+                                onLongPress={() => void copyValue("share", `https://gamenote.eu/shared?id=${game.game_id}`)}
+                                style={{marginRight: 6, marginLeft: 4, minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center"}}
                             >
                                 <SymbolView
-                                    name="square.and.arrow.up"
+                                    name={copiedField === "share" ? "checkmark" : "square.and.arrow.up"}
                                     style={{width: 32, height: 32}}
                                     tintColor={t.text}
                                 />
@@ -189,6 +225,13 @@ export default function GameDetailsScreen() {
 
                     {failed && <Text style={{color: t.destructive}}>{tr("screens.localMode.screenshotError")}</Text>}
                     <ScreenshotCarousel images={galleryImages} isLocal={isLocal} onOpen={setSelectedIndex}/>
+                    <View style={{paddingHorizontal: 12, paddingTop: 8, flexDirection: "row", alignItems: "center", gap: 8}}>
+                        <Text selectable onLongPress={() => void copyValue("title", game.title)}
+                              accessibilityLabel={game.title} accessibilityHint={tr("gameDetails.copyTitle")} style={{color: t.text, fontSize: 22, fontWeight: "800", flex: 1}}>
+                            {game.title}
+                        </Text>
+                        {copiedField === "title" && <SymbolView name="checkmark" style={{width: 18, height: 18}} tintColor={t.accent}/>}
+                    </View>
                     <View style={{
                         padding: 8,
                         flexDirection: 'row',
@@ -198,7 +241,8 @@ export default function GameDetailsScreen() {
                         gap: 8,
                     }}>
                         {game.status ? (
-                            <View
+                            <Pressable accessibilityRole="button" accessibilityLabel={`${tr("gameDetails.editStatus")}: ${STATUS_CONFIG[game.status]?.label ?? ""}`}
+                                onPress={() => editField("status")}
                                 style={[
                                     styles.badge,
                                     {
@@ -210,11 +254,12 @@ export default function GameDetailsScreen() {
                                 <Text style={{color: '#fff', fontWeight: '700', fontSize: isLargeScreen ? 15 : 13}}>
                                     {STATUS_CONFIG[game.status]?.label}
                                 </Text>
-                            </View>
+                            </Pressable>
                         ) : null}
 
                         {platform ? (
-                            <View style={[
+                            <Pressable accessibilityRole="button" accessibilityLabel={`${tr("gameDetails.editPlaytime")}: ${platformValue}`}
+                                       onPress={() => editField("playtime")} style={[
                                 styles.badge,
                                 {
                                     backgroundColor: theme === 'dark' ? '#2C2C2E' : '#F2F2F7',
@@ -224,11 +269,9 @@ export default function GameDetailsScreen() {
                                       numberOfLines={1}
                                       adjustsFontSizeToFit
                                       minimumFontScale={0.8}>
-                                    {typeof game.play_time === 'number'
-                                        ? `${game.play_time}h via ${platform.label}`
-                                        : `via ${platform.label}`}
+                                    {platformValue}
                                 </Text>
-                            </View>
+                            </Pressable>
                         ) : null}
                     </View>
                     <View style={{paddingHorizontal: 12, paddingVertical: 8, gap: 16}}>
@@ -236,36 +279,35 @@ export default function GameDetailsScreen() {
 
                         <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'}}>
                             {label ? (
-                                <View style={{gap: 2, flexShrink: 1}}>
-                                    <Text style={{
-                                        fontSize: 12,
-                                        color: t.secondaryText,
-                                        fontWeight: '700',
-                                    }}>{mode?.label ?? tr("gameDetails.progressLabel")}</Text>
-                                    <Text style={{fontSize: 18, fontWeight: '800', color: prColor}}>
-                                        {label}
-                                    </Text>
-                                </View>
-                            ) : (
-                                <Text style={{fontSize: 16, fontWeight: '600', color: t.secondaryText}}>{tr("gameDetails.noProgress")}</Text>)}
+                                <Pressable accessibilityRole="button" accessibilityLabel={`${tr("gameDetails.editProgress")}: ${mode?.label ?? tr("gameDetails.progressLabel")} ${label}`}
+                                           onPress={() => editField("progress")} style={{gap: 2, flexShrink: 1, minHeight: 44, justifyContent: "center"}}>
+                                    <Text style={{fontSize: 12, color: t.secondaryText, fontWeight: "700"}}>{mode?.label ?? tr("gameDetails.progressLabel")}</Text>
+                                    <Text style={{fontSize: 18, fontWeight: "800", color: prColor}}>{label}</Text>
+                                </Pressable>
+                            ) : <Pressable accessibilityRole="button" accessibilityLabel={`${tr("gameDetails.editProgress")}: ${tr("gameDetails.noProgress")}`} onPress={() => editField("progress")} style={{minHeight: 44, justifyContent: "center"}}>
+                                <Text style={{fontSize: 16, fontWeight: "600", color: t.secondaryText}}>{tr("gameDetails.noProgress")}</Text>
+                            </Pressable>}
 
-                            {typeof game.rating === 'number' && (
-                                <View style={{flexDirection: 'row', gap: 4}}>
+                            {validRating(game.rating) && (
+                                <Pressable accessibilityRole="button" accessibilityLabel={tr("editGame.ratingValue", {rating: game.rating})}
+                                           accessibilityHint={tr("gameDetails.editRating")} onPress={() => editField("rating")} style={{flexDirection: "row", gap: 4, minHeight: 44, alignItems: "center"}}>
                                     {[1, 2, 3, 4, 5].map(star => (
                                         <SymbolView
+                                            accessible={false}
                                             key={star}
                                             name={star <= game.rating! ? 'star.fill' : 'star'}
                                             style={{width: 24, height: 24}}
                                             tintColor={star <= game.rating! ? '#FF9F0A' : t.secondaryText}
                                         />
                                     ))}
-                                </View>
+                                </Pressable>
                             )}
 
                         </View>
 
                         {!!(game.start_date || game.end_date) && (
-                            <View style={{
+                            <Pressable accessibilityRole="button" accessibilityLabel={`${tr("gameDetails.editDates")}: ${datesValue}`}
+                                       onPress={() => editField("dates")} style={{
                                 flexDirection: 'row',
                                 alignItems: 'center',
                                 justifyContent: 'center',
@@ -281,7 +323,7 @@ export default function GameDetailsScreen() {
                                           numberOfLines={1}
                                           adjustsFontSizeToFit
                                           minimumFontScale={0.8}>
-                                        {tr("gameDetails.startLabel")}{gameDate(game.start_date).toLocaleDateString('en-GB')}
+                                        {tr("gameDetails.startLabel")}{formatCalendarDate(game.start_date, i18n.language)}
                                     </Text>
                                 ) : <Text style={{color: t.secondaryText, fontSize: isLargeScreen ? 15 : 13}}>?</Text>}
 
@@ -296,24 +338,32 @@ export default function GameDetailsScreen() {
                                           numberOfLines={1}
                                           adjustsFontSizeToFit
                                           minimumFontScale={0.8}>
-                                        {tr("gameDetails.endLabel")}{gameDate(game.end_date).toLocaleDateString('en-GB')}
+                                        {tr("gameDetails.endLabel")}{formatCalendarDate(game.end_date, i18n.language)}
                                     </Text>
                                 ) : <Text style={{color: t.secondaryText, fontSize: isLargeScreen ? 15 : 13}}>{tr("gameDetails.now")}</Text>}
-                            </View>
+                            </Pressable>
                         )}
 
                         {game.notes ? (
-                            <View>
-                                <Text style={{
-                                    color: t.text,
-                                    fontSize: 20,
-                                    fontWeight: '600'
-                                }}>{tr("gameDetails.notesLabel")}</Text>
-                                <Text style={{
-                                    fontStyle: 'italic',
-                                    fontSize: 14,
-                                    color: t.text
-                                }}>{game.notes}</Text></View>
+                            <View style={{gap: 6}}>
+                                <View style={{flexDirection: "row", alignItems: "center", gap: 8}}>
+                                    <Text style={{color: t.text, fontSize: 20, fontWeight: "600", flex: 1}}>{tr("gameDetails.notesLabel")}</Text>
+                                    {copiedField === "notes" && <SymbolView name="checkmark" style={{width: 18, height: 18}} tintColor={t.accent}/>}
+                                </View>
+                                <Pressable onPress={() => editField("notes")} onLongPress={() => void copyValue("notes", game.notes ?? "")}
+                                           accessibilityLabel={`${tr("gameDetails.editNotes")}: ${game.notes}`} accessibilityHint={tr("gameDetails.copyNotes")}>
+                                    <Text selectable numberOfLines={notesExpanded ? undefined : 4}
+                                          style={{fontStyle: "italic", fontSize: 14, color: t.text, lineHeight: 20}}>{game.notes}</Text>
+                                </Pressable>
+                                {!notesExpanded && <Text pointerEvents="none" accessible={false} accessibilityElementsHidden
+                                      importantForAccessibility="no-hide-descendants"
+                                      onTextLayout={event => setTruncatedNotesFor(event.nativeEvent.lines.length > 4 ? gameKey : null)}
+                                      style={[styles.notesMeasurement, {color: t.text}]}>{game.notes}</Text>}
+                                {(notesTruncated || notesExpanded) && <Pressable accessibilityRole="button"
+                                      onPress={() => setExpandedNotesFor(notesExpanded ? null : gameKey)} style={{minHeight: 44, justifyContent: "center", alignSelf: "flex-start"}}>
+                                    <Text style={{color: t.accent, fontWeight: "700"}}>{tr(notesExpanded ? "gameDetails.showLess" : "gameDetails.showMore")}</Text>
+                                </Pressable>}
+                            </View>
                         ) : null}
 
                         {(() => {
@@ -400,7 +450,7 @@ export default function GameDetailsScreen() {
                                         color: t.text,
                                         fontSize: 14,
                                         fontWeight: '600'
-                                    }}>{game.releaseDate}</Text>
+                                    }}>{formatCalendarDate(game.releaseDate, i18n.language)}</Text>
                                 </View>
                             ) : null}
 
@@ -544,6 +594,10 @@ export default function GameDetailsScreen() {
                     onClose={() => setSelectedIndex(null)}
                 />
             )}
+            {ownedChoices && <OwnedGameChooser games={ownedChoices} onClose={() => setOwnedChoices(null)} onSelect={record => {
+                setOwnedChoices(null);
+                router.push({pathname: `/(tabs)/${tab}/details`, params: {game: JSON.stringify(record)}});
+            }}/>}
         </>
 
     );
@@ -583,6 +637,10 @@ const styles = StyleSheet.create({
         height: '100%',
         justifyContent: 'center',
         alignItems: 'center',
+    },
+    notesMeasurement: {
+        position: 'absolute', left: 0, right: 0, top: 0, opacity: 0,
+        fontStyle: 'italic', fontSize: 14, lineHeight: 20,
     },
     boldFont: {
         fontWeight: '700'

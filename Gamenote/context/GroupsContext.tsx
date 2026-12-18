@@ -5,7 +5,7 @@ import {useAuth} from "@/context/auth";
 import {supabase} from "@/services/supabase";
 import {useLocalMode} from "@/context/localMode";
 import {addLocalGameToGroup, createLocalGroup, deleteLocalGroup, loadLocalData, LOCAL_USER_ID,
-    removeLocalGameFromGroup, updateLocalGroup} from "@/services/localData";
+    removeLocalGameFromGroup, updateLocalGroup, localUuid} from "@/services/localData";
 import * as groupsApi from "@/services/groupsApi";
 
 
@@ -14,8 +14,9 @@ type GroupsContextType = {
     gameGroups: GameGroup[];
     isLoading: boolean;
     error: string | null;
+    mutationError: string | null;
     addGroup: (group: Omit<Group, "id" | "created_at"> & Partial<Pick<Group, "id" | "created_at">>, gameIds?: string[]) => Promise<Group | undefined>;
-    updateGroup: (groupId: string, payload: Partial<Group>) => Promise<void>;
+    updateGroup: (groupId: string, payload: Partial<Group>, gameIds?: string[]) => Promise<void>;
     removeGroup: (groupId: string) => Promise<void>;
     addGameToGroup: (gameId: string, groupId: string) => Promise<void>;
     removeGameFromGroup: (gameId: string, groupId: string) => Promise<void>;
@@ -33,8 +34,9 @@ function initialGroupState(owner: string | null, isCloud: boolean, revision = 0)
         revision,
         groups: owner ? [] as Group[] : MOCK_GROUPS,
         gameGroups: owner ? [] as GameGroup[] : MOCK_GAME_GROUPS,
-        isLoading: false,
+        isLoading: Boolean(owner && isCloud),
         error: null as string | null,
+        mutationError: null as string | null,
     };
 }
 
@@ -77,8 +79,9 @@ function useLocalGroups(): GroupsContextType {
     return {
         groups, gameGroups, isLoading: !document && !storageError,
         error: storageError ? "screens.localMode.storageError" : null,
+        mutationError: null,
         addGroup: async (group, gameIds) => ({...await createLocalGroup({name: group.name, type: group.type, rating: group.rating}, gameIds), user_id: LOCAL_USER_ID}),
-        updateGroup: async (id, changes) => { await updateLocalGroup(id, changes); },
+        updateGroup: async (id, changes, gameIds) => { await updateLocalGroup(id, changes, gameIds); },
         removeGroup: deleteLocalGroup,
         addGameToGroup: addLocalGameToGroup,
         removeGameFromGroup: removeLocalGameFromGroup,
@@ -95,7 +98,7 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
     const current = state.owner === owner && state.isCloud === isCloud
         ? state : initialGroupState(owner, isCloud, state.revision + 1);
     if (current !== state) setState(current);
-    const {groups, gameGroups, isLoading, error, revision} = current;
+    const {groups, gameGroups, isLoading, error, mutationError, revision} = current;
 
     const setGroupState = useCallback(<Key extends keyof Omit<typeof state, "owner" | "isCloud" | "revision">>(
         key: Key, action: SetStateAction<(typeof state)[Key]>,
@@ -110,6 +113,8 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
     const setGameGroups = useCallback((action: SetStateAction<GameGroup[]>) => setGroupState("gameGroups", action), [setGroupState]);
     const setIsLoading = useCallback((value: boolean) => setGroupState("isLoading", value), [setGroupState]);
     const setError = useCallback((value: string | null) => setGroupState("error", value), [setGroupState]);
+    const setMutationError = useCallback((value: string | null) => setGroupState("mutationError", value), [setGroupState]);
+    const clearMutationError = useCallback(() => setMutationError(null), [setMutationError]);
 
     const memberships = useMemberships(groups, gameGroups);
 
@@ -119,6 +124,8 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
         pending.current?.abort();
         const controller = new AbortController();
         pending.current = controller;
+        setIsLoading(true);
+        setError(null);
         return Promise.all([
             groupsApi.listGroups(owner, controller.signal),
             groupsApi.listMemberships(owner, controller.signal),
@@ -130,10 +137,10 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
         }).catch(err => {
             if (controller.signal.aborted) return;
             console.error('Failed to refresh groups:', err);
-            setError('Failed to load groups');
+            setError('groups.loadError');
         }).finally(() => {
             if (pending.current === controller) pending.current = null;
-            if (manual && !controller.signal.aborted) setIsLoading(false);
+            if (!controller.signal.aborted) setIsLoading(false);
         });
     }, [owner, requestMirrorRefresh, setGroups, setGameGroups, setIsLoading, setError]);
 
@@ -157,6 +164,7 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
                 created_at: (data as any).created_at ?? new Date().toISOString(),
             };
             setGroups((prev) => [...prev, newGroup]);
+            clearMutationError();
             return newGroup;
         }
 
@@ -168,11 +176,13 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
                 rating: data.rating ?? null,
             });
             setGroups((prev) => [...prev, created]);
+            clearMutationError();
             requestMirrorRefresh();
             return created;
         } catch (err) {
             console.error('Failed to create group:', err);
-            setError('Failed to create group');
+            setMutationError('groups.membershipError');
+            throw err;
         }
     };
 
@@ -182,93 +192,118 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
 
         if (!loggedIn || !session?.user.id) {
             setGroups((prev) => prev.map((g) => g.id === groupId ? {...g, ...normalized} : g));
+            clearMutationError();
             return;
         }
 
         try {
             await groupsApi.updateGroup(groupId, session.user.id, normalized);
+            clearMutationError();
             requestMirrorRefresh();
             setGroups((prev) => prev.map((g) => g.id === groupId ? {...g, ...normalized} : g));
         } catch (err) {
             console.error('Failed to update group:', err);
-            setError('Failed to update group');
+            setMutationError('groups.membershipError');
             throw err;
         }
     };
 
     const removeGroup = async (groupId: string) => {
+        const removedGroup = groups.find(group => group.id === groupId);
+        const removedLinks = gameGroups.filter(link => link.group_id === groupId);
         setGroups((prev) => prev.filter((g) => g.id !== groupId));
         setGameGroups((prev) => prev.filter((g) => g.group_id !== groupId));
 
-        if (!loggedIn || !session?.user.id) return;
+        if (!loggedIn || !session?.user.id) {
+            clearMutationError();
+            return;
+        }
 
         try {
             await groupsApi.deleteGroup(groupId, session.user.id);
+            clearMutationError();
             requestMirrorRefresh();
         } catch (err) {
+            if (removedGroup) setGroups(prev => prev.some(group => group.id === groupId) ? prev : [...prev, removedGroup]);
+            setGameGroups(prev => {
+                const missing = removedLinks.filter(link => !prev.some(item => item.id === link.id ||
+                    item.game_id === link.game_id && item.group_id === link.group_id));
+                return missing.length ? [...prev, ...missing] : prev;
+            });
             console.error('Failed to delete group:', err);
-            setError('Failed to delete group');
+            setMutationError('groups.membershipError');
+            throw err;
         }
     };
 
     async function resolveGameId(gameId: string): Promise<string> {
         const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         if (uuidRegex.test(gameId)) return gameId;
-
         if (!session?.user.id) return gameId;
 
-        const {data} = await supabase
+        const {data, error} = await supabase
             .from('games')
             .select('id')
             .eq('game_api_id', gameId)
             .eq('user_id', session.user.id)
-            .maybeSingle();
-
-        return data?.id ?? gameId;
+            .limit(2);
+        if (error) throw error;
+        if (data?.length === 1) return data[0].id;
+        if (data && data.length > 1) throw new Error('ambiguousGame');
+        throw new Error('gameNotFound');
     }
 
     const addGameToGroup = async (gameId: string, groupId: string) => {
         const resolvedId = await resolveGameId(gameId);
+        const exists = gameGroups.some(g => g.game_id === resolvedId && g.group_id === groupId);
+        if (exists) {
+            clearMutationError();
+            return;
+        }
 
-        const exists = gameGroups.some(
-            (g) => g.game_id === resolvedId && g.group_id === groupId
-        );
-        if (exists) return;
-
-        setGameGroups((prev) => [
-            ...prev,
-            {
-                id: Date.now().toString(),
-                user_id: session?.user.id ?? "user1",
-                game_id: resolvedId,
-                group_id: groupId,
-                created_at: new Date().toISOString(),
-            }
-        ]);
-
-        if (!loggedIn || !session?.user.id) return;
+        const temporaryId = `pending-${localUuid()}`;
+        const optimistic = {
+            id: temporaryId,
+            user_id: session?.user.id ?? "user1",
+            game_id: resolvedId,
+            group_id: groupId,
+            created_at: new Date().toISOString(),
+        };
+        setGameGroups(prev => [...prev, optimistic]);
+        if (!loggedIn || !session?.user.id) {
+            clearMutationError();
+            return;
+        }
 
         try {
-            await groupsApi.addGameToGroup({
+            const saved = await groupsApi.addGameToGroup({
                 user_id: session.user.id,
                 group_id: groupId,
                 game_id: resolvedId,
             });
+            setGameGroups(prev => {
+                const withoutTemporary = prev.filter(link => link.id !== temporaryId);
+                return withoutTemporary.some(link => link.game_id === resolvedId && link.group_id === groupId)
+                    ? withoutTemporary : [...withoutTemporary, saved];
+            });
+            clearMutationError();
             requestMirrorRefresh();
         } catch (err) {
+            setGameGroups(prev => prev.filter(link => link.id !== temporaryId));
             console.error('Failed to add game to group:', err);
-            setError('Failed to add game to group');
+            setMutationError('groups.membershipError');
+            throw err;
         }
     };
 
     const removeGameFromGroup = async (gameId: string, groupId: string) => {
         const resolvedId = await resolveGameId(gameId);
-
-        setGameGroups((prev) =>
-            prev.filter((g) => !(g.game_id === resolvedId && g.group_id === groupId))
-        );
-
-        if (!loggedIn || !session?.user.id) return;
+        const removed = gameGroups.filter(g => g.game_id === resolvedId && g.group_id === groupId);
+        setGameGroups(prev => prev.filter(g => !(g.game_id === resolvedId && g.group_id === groupId)));
+        if (!loggedIn || !session?.user.id) {
+            clearMutationError();
+            return;
+        }
 
         try {
             await groupsApi.removeGameFromGroup({
@@ -276,15 +311,18 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
                 group_id: groupId,
                 game_id: resolvedId,
             });
+            clearMutationError();
             requestMirrorRefresh();
         } catch (err) {
+            setGameGroups(prev => [...prev, ...removed.filter(link => !prev.some(item => item.id === link.id))]);
             console.error('Failed to remove game from group:', err);
-            setError('Failed to remove game from group');
+            setMutationError('groups.membershipError');
+            throw err;
         }
     };
 
     return {
-        groups, gameGroups, isLoading, error,
+        groups, gameGroups, isLoading, error, mutationError,
         addGroup, updateGroup, removeGroup,
         addGameToGroup, removeGameFromGroup,
         ...memberships, refreshGroups,

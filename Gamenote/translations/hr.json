@@ -44,8 +44,6 @@
     "oldSaveDetail": "Početak je bio prije ove godine. Završetak je zabilježen {{date}}.",
     "gemTitle": "Skriveni dragulj",
     "gemDetail": "Tvoja trenutačno spremljena ocjena je 5/5, uz spremljenu ocjenu kataloga {{value}}/100.",
-    "journeyTitle": "Najduže putovanje",
-    "journeyDetail": "Između zabilježenog početka i završetka prošlo je {{value}} dana.",
     "quickTitle": "Brzi završetak",
     "quickDetail": "Početak i završetak zabilježeni su istog dana, {{date}}.",
     "oldestTitle": "Povratak u prošlost",
@@ -125,7 +123,8 @@
     "passwordRequirements": "Unesi dvije jednake lozinke s najmanje osam znakova.",
     "passwordSaveError": "Lozinku nije bilo moguće spremiti. Pokušaj ponovno.",
     "achievement": "Zaštićen račun",
-    "achievementDescription": "Uključi TOTP."
+    "achievementDescription": "Uključi TOTP.",
+    "codePlaceholder": "000000"
   },
   "libraryShare": {
     "title": "Podijeli Gamenote",
@@ -252,7 +251,8 @@
       "legacyRemaining": "Stara JSON datoteka lokalnog profila još je na uređaju.",
       "deleteLegacy": "Obriši staru datoteku",
       "deleteLegacyConfirmation": "Stara JSON datoteka može sadržavati drukčije podatke. Trajno je obrisati? Trenutačna biblioteka ostaje sačuvana.",
-      "retry": "Pokušaj ponovno"
+      "retry": "Pokušaj ponovno",
+      "profileNameError": "Upiši ime profila."
     },
     "homeTitle": "Trenutno igraš",
     "favoritesTitle": "Tvoj Gamenote",
@@ -271,13 +271,41 @@
     "playtime": "Vrijeme igranja",
     "completedGames": "Završene igre",
     "playToday": "Igraj danas!",
-    "allPlayed": "Nemaš niti jednu pauziranu ili backlog igru. Bravo!"
+    "allPlayed": "Nemaš niti jednu pauziranu ili backlog igru. Bravo!",
+    "jumpBack": "Jump back in!",
+    "another": "Drugi prijedlog",
+    "findFirst": "Pronađi prvu igru",
+    "addFirst": "Dodaj prvu igru",
+    "empty": "Još nemaš igara.",
+    "noPlaying": "Nema Playing igara.",
+    "showBacklog": "Prikaži Backlog",
+    "statsA11y": "Otvori {{name}}"
   },
   "favorites": {
     "filterPlaying": "Igram",
     "filterPaused": "Pauza",
     "allGames": "Sve igre",
-    "sortLabel": "Sortiraj igre"
+    "sortLabel": "Sortiraj igre",
+    "filter": {
+      "top_rated": "5/5",
+      "high_rated": "4/5+",
+      "completed": "Completed",
+      "playing": "Playing",
+      "paused": "Paused",
+      "dropped": "Dropped",
+      "backlog": "Backlog",
+      "wishlist": "Wishlist"
+    },
+    "sort": {
+      "recent": "Nedavno dodano",
+      "oldest": "Najstarije dodano",
+      "title_asc": "Naziv A–Z",
+      "title_desc": "Naziv Z–A",
+      "rating_desc": "Najviša ocjena",
+      "rating_asc": "Najniža ocjena",
+      "playtime_desc": "Najviše sati",
+      "playtime_asc": "Najmanje sati"
+    }
   },
   "search": {
     "placeholderMyGames": "Pretraži svoji Gamenote",
@@ -292,7 +320,15 @@
     "rawgSearching": "Tražim...",
     "loginRequired": "Prijavi se da bi pretražio Gamenote bazu.",
     "inLibrary": "Igra dodana u Gamenote",
-    "viewInLibrary": "Pogledaj u Gamenote"
+    "viewInLibrary": "Pogledaj u Gamenote",
+    "error": "Pretraga nije uspjela. Provjeri vezu i pokušaj ponovno.",
+    "retry": "Pokušaj ponovno",
+    "recent": "Nedavne pretrage",
+    "clearRecent": "Očisti sve",
+    "removeRecent": "Ukloni pretragu {{query}}",
+    "searchHint": "Prebacuje između tvoje biblioteke i kataloga",
+    "collectionPlatforms": "U kolekciji · {{platforms}}",
+    "chooseRecord": "Odaberi zapis igre"
   },
   "profile": {
     "confirmPasswordChangeTitle": "Potvrdi promjenu lozinke",
@@ -308,7 +344,6 @@
     "completed": "Završene",
     "completionRate": "Prolaznost",
     "avgPlaytime": "AVG playtime",
-    "inDays": "U danima",
     "favoriteGame": "Omiljena igra",
     "favoriteGenre": "Omiljen genre",
     "achievementsTitle": "Gamenote postignuća",
@@ -356,12 +391,17 @@
     "manageAccountDeleteSuccess": "Račun izbrisan.",
     "manageAccountAvatarUrlLabel": "URL profilne slike",
     "manageAccountAvatarUrlPlaceholder": "Zalijepi URL slike ovdje",
-    "manageAccountAvatarSaved": "Profilna slika ažurirana!"
+    "manageAccountAvatarSaved": "Profilna slika ažurirana!",
+    "playing": "Playing",
+    "manageAccountSaveError": "Promjene nije moguće spremiti. Pokušaj ponovno.",
+    "manageAccountDeleteError": "Korisnički račun nije moguće obrisati. Pokušaj ponovno.",
+    "manageAccountUsernameError": "Upiši korisničko ime."
   },
   "groups": {
     "title": "Grupe",
     "addA11y": "Dodaj novu grupu",
     "empty": "Nemaš još niti jednu grupu.",
+    "emptyGames": "U ovoj grupi još nema igara.",
     "openA11y": "Otvori grupu {{name}}",
     "notFound": "Grupa nije pronađena.",
     "editA11y": "Uredi grupu",
@@ -369,7 +409,23 @@
     "createdLabel": "Grupa napravljena: ",
     "gameCountLabel": "igara",
     "gameCountFew": "igre",
-    "gameCountSingle": "igra"
+    "gameCountSingle": "igra",
+    "loadError": "Grupe nije moguće učitati.",
+    "membershipError": "Promjenu grupe nije moguće spremiti.",
+    "searchPlaceholder": "Pretraži igre u grupi",
+    "emptyFiltered": "Nema igara koje odgovaraju pretrazi.",
+    "clearSearch": "Poništi pretragu",
+    "sort": "Sortiraj igre",
+    "sortTitle": "Naziv",
+    "sortRating": "Ocjena",
+    "sortHours": "Sati igranja",
+    "completedProgress": "Completed",
+    "addGames": "Dodaj igre",
+    "partialError": "Grupa je spremljena, ali neke veze nisu uspjele.",
+    "retryMemberships": "Ponovi neuspjele veze",
+    "nameRequired": "Upiši ime grupe.",
+    "sortDefault": "Zadano",
+    "retry": "Pokušaj ponovno"
   },
   "onboarding": {
     "localMode": {
@@ -448,7 +504,15 @@
     "progressDefault": "Odaberi",
     "playtimePlaceholder": "Npr. 120",
     "achievementPlaceholder": "0",
-    "groupsSection": "Grupe:"
+    "groupsSection": "Grupe:",
+    "playtimeError": "Unesi valjan broj sati (0 ili više).",
+    "quickPlaytime": "Brzi unos sati",
+    "quickProgress": "Brzi unos napretka",
+    "ratingValue": "Ocjena {{rating}} od 5",
+    "removeStartDate": "Ukloni datum početka",
+    "removeEndDate": "Ukloni datum završetka",
+    "partialGroupError": "Igra je spremljena, ali neke promjene grupa nisu uspjele. Pokušaj ponovno samo neuspjele operacije.",
+    "retryGroups": "Ponovi neuspjele grupe"
   },
   "addGame": {
     "title": "Dodaj u Gamenote",
@@ -458,7 +522,9 @@
     "requiredField": "Ovo polje je obavezno",
     "requiredAlert": "Molimo ispunite sva obavezna polja.",
     "includeDescription": "Dodaj opis",
-    "groupsSection": "Grupe:"
+    "groupsSection": "Grupe:",
+    "partialGroupError": "Igra je spremljena, ali dodavanje u neke grupe nije uspjelo. Pokušaj ponovno samo neuspjele veze.",
+    "retryGroups": "Ponovi neuspjele grupe"
   },
   "addGroup": {
     "nameMissingTitle": "Nedostaje naziv",
@@ -500,7 +566,10 @@
     "deleteErrorMessage": "Igra nije izbrisana. Pokušaj ponovno.",
     "actionEdit": "Uredi",
     "actionDelete": "Izbriši",
-    "openA11y": "Otvori detalje igre {{title}}"
+    "openA11y": "Otvori detalje igre {{title}}",
+    "actionStatus": "Promijeni status",
+    "playtimeOnPlatform": "{{hours}} · {{platform}}",
+    "onPlatform": "{{platform}}"
   },
   "gameDetails": {
     "notFound": "Igra nije pronađena",
@@ -524,7 +593,22 @@
     "groupsSection": "Grupe",
     "progressLabel": "Progress",
     "noPrequel": "Nema prequel",
-    "noSequel": "Nema sequel"
+    "noSequel": "Nema sequel",
+    "showMore": "Prikaži više",
+    "showLess": "Prikaži manje",
+    "copyTitle": "Kopiraj naziv",
+    "copyLink": "Kopiraj link",
+    "copyNotes": "Kopiraj bilješke",
+    "copied": "Kopirano",
+    "copyError": "Kopiranje nije uspjelo",
+    "editPlaytime": "Uredi sate",
+    "editRating": "Uredi ocjenu",
+    "editStatus": "Uredi status",
+    "editProgress": "Uredi napredak",
+    "editNotes": "Uredi bilješke",
+    "editDates": "Uredi datume",
+    "platforms": "Platforme",
+    "notAvailable": "N/A"
   },
   "errorBoundary": {
     "title": "Nešto je pošlo po krivu",
@@ -558,5 +642,24 @@
     "accentColorDesc": "Odaberi boju naglaska aplikacije.",
     "accentDefault": "Zadano",
     "accentCustom": "Prilagođena boja"
+  },
+  "form": {
+    "done": "Gotovo",
+    "discardTitle": "Odbaci izmjene?",
+    "discardMessage": "Nespremljene izmjene bit će izgubljene.",
+    "keepEditing": "Nastavi uređivati",
+    "discard": "Odbaci izmjene"
+  },
+  "library": {
+    "emptyTitle": "Još nema igara",
+    "emptyMessage": "Dodaj prvu igru ili pretraži katalog.",
+    "noResultsTitle": "Nema pronađenih igara",
+    "noResultsFiltered": "Nema igara za odabrane filtre: {{filters}}.",
+    "noSearchResults": "Nema igara koje odgovaraju pretrazi.",
+    "activeFilters": "{{filters}} · {{count}} igara",
+    "resetFilters": "Poništi filtre",
+    "retry": "Pokušaj ponovno",
+    "loadError": "Biblioteku nije moguće učitati",
+    "loadErrorMessage": "Provjeri vezu i pokušaj ponovno. Postojeći podaci su sačuvani."
   }
 }

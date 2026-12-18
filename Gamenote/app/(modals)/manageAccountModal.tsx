@@ -2,7 +2,7 @@ import {useTheme} from "@/context/theme";
 import {screenContent} from "@/constants/layout";
 import {Stack, useRouter} from "expo-router";
 import {Image} from "expo-image";
-import {Alert, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from "react-native";
+import {ActivityIndicator, Alert, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from "react-native";
 import {SymbolView} from "expo-symbols";
 import * as Haptics from "expo-haptics";
 import {useEffect, useRef, useState} from "react";
@@ -12,6 +12,7 @@ import {useSettings} from "@/context/settings";
 import PasswordInput from "@/components/PasswordInput";
 import {ModalText} from "@/components/AccountModal";
 import {ACCOUNT_SECURED_COLOR} from "@/constants/theme";
+import {useUnsavedChanges} from "@/hooks/useUnsavedChanges";
 
 export default function ManageAccountModal() {
     const {t: tr} = useTranslation();
@@ -29,7 +30,12 @@ export default function ManageAccountModal() {
     const [isDeleting, setIsDeleting] = useState(false);
     const [passwordError, setPasswordError] = useState("");
     const passwordAttempt = useRef(0);
+    const savingRef = useRef(false);
+    const deletingRef = useRef(false);
     const activeTotp = totpFactors.length > 0;
+    const [initialSnapshot] = useState(() => JSON.stringify({newUsername, newPassword, currentPassword, confirmPassword, avatarInputUrl}));
+    const dirty = JSON.stringify({newUsername, newPassword, currentPassword, confirmPassword, avatarInputUrl}) !== initialSnapshot;
+    const allowClose = useUnsavedChanges(dirty, isSaving || isDeleting);
 
     useEffect(() => () => {
         passwordAttempt.current++;
@@ -44,7 +50,6 @@ export default function ManageAccountModal() {
         }
 
         Keyboard.dismiss();
-        setCurrentPassword("");
         try {
             const result = await updatePassword(newPassword, currentPassword, cancelled);
             if (cancelled()) return false;
@@ -54,6 +59,7 @@ export default function ManageAccountModal() {
             }
             setNewPassword("");
             setConfirmPassword("");
+            setCurrentPassword("");
             return true;
         } catch (error) {
             if (!cancelled()) {
@@ -66,38 +72,60 @@ export default function ManageAccountModal() {
     };
 
     const handleSave = async () => {
-        if (isSaving || isDeleting) return;
+        if (savingRef.current || deletingRef.current) return;
+        if (!newUsername.trim()) {
+            setPasswordError("profile.manageAccountUsernameError");
+            return;
+        }
+        if ((newPassword || confirmPassword) && (newPassword !== confirmPassword || newPassword.length < 8)) {
+            setPasswordError("mfa.passwordRequirements");
+            return;
+        }
+        if (!avatarInputUrl.trim() && newUsername.trim() === username && !newPassword && !confirmPassword) return;
+        savingRef.current = true;
         setIsSaving(true);
         setPasswordError("");
         const attempt = ++passwordAttempt.current;
+        let succeeded = true;
         const results: string[] = [];
         try {
             if (avatarInputUrl.trim()) {
                 const result = await updateAvatar(avatarInputUrl.trim());
                 if (result.success) {
-                    results.push(tr('profile.manageAccountAvatarSaved'));
+                    results.push(tr("profile.manageAccountAvatarSaved"));
                     setAvatarInputUrl('');
+                } else {
+                    succeeded = false;
+                    setPasswordError("profile.manageAccountSaveError");
                 }
             }
             if (newUsername.trim() && newUsername.trim() !== username) {
                 const result = await updateUsername(newUsername.trim());
-                if (result.success) results.push(tr('profile.manageAccountUsernameSaved'));
-            }
-
-            if (passwordAttempt.current !== attempt) return;
-            if (newPassword || confirmPassword) {
-                if (newPassword !== confirmPassword || newPassword.length < 8) {
-                    setPasswordError("mfa.passwordRequirements");
-                } else if (await savePassword(attempt)) {
-                    results.push(tr('profile.manageAccountPasswordSaved'));
+                if (result.success) results.push(tr("profile.manageAccountUsernameSaved"));
+                else {
+                    succeeded = false;
+                    setPasswordError("profile.manageAccountSaveError");
                 }
             }
+            if (passwordAttempt.current !== attempt) return;
+            if (newPassword || confirmPassword) {
+                if (await savePassword(attempt)) results.push(tr("profile.manageAccountPasswordSaved"));
+                else succeeded = false;
+            }
+        } catch {
+            succeeded = false;
+            if (passwordAttempt.current === attempt) setPasswordError("profile.manageAccountSaveError");
         } finally {
-            if (passwordAttempt.current === attempt) setIsSaving(false);
+            if (passwordAttempt.current === attempt) {
+                savingRef.current = false;
+                setIsSaving(false);
+            }
         }
-
-        if (passwordAttempt.current === attempt && results.length > 0) {
-            if (vibrationsEnabled) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        if (succeeded && passwordAttempt.current === attempt) {
+            if (vibrationsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            allowClose();
+            router.back();
+        } else if (results.length > 0 && passwordAttempt.current === attempt) {
             Alert.alert('', results.join('\n'));
         }
     };
@@ -112,15 +140,23 @@ export default function ManageAccountModal() {
                     text: tr('profile.manageAccountDeleteLabel'),
                     style: 'destructive',
                     onPress: async () => {
+                        if (deletingRef.current) return;
+                        deletingRef.current = true;
                         setIsDeleting(true);
-                        const result = await deleteAccount();
-                        setIsDeleting(false);
-
-                        if (result.success) {
-                            Alert.alert('', tr('profile.manageAccountDeleteSuccess'));
-                            router.back();
-                        } else {
-                            Alert.alert('', result.error || '');
+                        try {
+                            const result = await deleteAccount();
+                            if (result.success) {
+                                Alert.alert('', tr('profile.manageAccountDeleteSuccess'));
+                                allowClose();
+                                router.back();
+                            } else {
+                                Alert.alert(tr('editGame.errorTitle'), tr('profile.manageAccountDeleteError'));
+                            }
+                        } catch {
+                            Alert.alert(tr('editGame.errorTitle'), tr('profile.manageAccountDeleteError'));
+                        } finally {
+                            deletingRef.current = false;
+                            setIsDeleting(false);
                         }
                     }
                 }
@@ -169,6 +205,7 @@ export default function ManageAccountModal() {
                     ]}
                     keyboardType="url"
                     value={avatarInputUrl}
+                    editable={!isSaving && !isDeleting}
                     onChangeText={setAvatarInputUrl}
                     placeholder={tr('profile.manageAccountAvatarUrlPlaceholder')}
                     placeholderTextColor={t.secondaryText}
@@ -191,7 +228,11 @@ export default function ManageAccountModal() {
                             },
                         ]}
                         value={newUsername}
-                        onChangeText={setNewUsername}
+                        editable={!isSaving && !isDeleting}
+                        onChangeText={value => {
+                            setNewUsername(value);
+                            if (passwordError === "profile.manageAccountUsernameError") setPasswordError("");
+                        }}
                         placeholder={tr('profile.manageAccountUsernamePlaceholder')}
                         placeholderTextColor={t.secondaryText}
                         autoCapitalize="none"
@@ -281,21 +322,25 @@ export default function ManageAccountModal() {
             )}
 
             <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={tr('common.saveChanges')}
+                accessibilityState={{disabled: isSaving || isDeleting, busy: isSaving}}
                 style={({pressed}) => [{
                     backgroundColor: t.accent,
                     marginHorizontal: 16,
                     padding: 14,
+                    minHeight: 48,
                     borderRadius: 32,
                     alignItems: "center",
                     justifyContent: "center",
-                    opacity: pressed ? 0.6 : 1,
+                    opacity: isSaving || isDeleting ? 0.55 : pressed ? 0.6 : 1,
                 }]}
                 onPress={handleSave}
                 disabled={isSaving || isDeleting}
             >
-                <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>
-                    {isSaving ? '...' : tr('common.saveChanges')}
-                </Text>
+                {isSaving ? <ActivityIndicator color="#fff"/> : <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>
+                    {tr('common.saveChanges')}
+                </Text>}
             </Pressable>
 
             <View style={styles.section}>
@@ -303,27 +348,29 @@ export default function ManageAccountModal() {
                     {tr('profile.manageAccountDeleteLabel')}
                 </Text>
                 <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={tr('profile.manageAccountDeleteLabel')}
+                    accessibilityState={{disabled: isDeleting || isSaving, busy: isDeleting}}
                     style={({pressed}) => [{
                         backgroundColor: t.destructive,
                         padding: 14,
+                        minHeight: 48,
                         borderRadius: 32,
                         flexDirection: "row",
                         alignItems: "center",
                         justifyContent: "center",
                         gap: 8,
-                        opacity: pressed ? 0.6 : 1,
+                        opacity: isDeleting || isSaving ? 0.55 : pressed ? 0.6 : 1,
                     }]}
                     onPress={handleDeleteAccount}
                     disabled={isDeleting || isSaving}
                 >
-                    <SymbolView
-                        name={"trash.fill"}
-                        style={{width: 20, height: 20}}
-                        tintColor={"#ffffff"}
-                    />
-                    <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>
-                        {isDeleting ? '...' : tr('profile.manageAccountDeleteLabel')}
-                    </Text>
+                    {isDeleting ? <ActivityIndicator color="#fff"/> : <>
+                        <SymbolView name="trash.fill" style={{width: 20, height: 20}} tintColor="#ffffff"/>
+                        <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>
+                            {tr('profile.manageAccountDeleteLabel')}
+                        </Text>
+                    </>}
                 </Pressable>
             </View>
 

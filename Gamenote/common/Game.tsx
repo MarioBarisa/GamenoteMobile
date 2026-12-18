@@ -29,5 +29,7 @@ export interface Game {
   progress_value?: number
   progress_total?: number
   progress_mode?: ProgressModeKey
+  progress_unit?: string
+  progress_source?: string
 
 }

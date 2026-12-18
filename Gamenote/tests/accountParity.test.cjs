@@ -557,7 +557,11 @@ test("The cloud auth error screen offers retry and cancel, and can open the loca
     let switches = 0;
     let signOuts = 0;
     const {default: SignIn} = load("app/(modals)/mfaSignInModal.tsx", {
-        react: {useState: initial => [initial, () => {}]},
+        react: {
+            useState: initial => [typeof initial === "function" ? initial() : initial, () => {}],
+            useRef: initial => ({current: initial}),
+            useEffect: () => {},
+        },
         "react/jsx-runtime": {jsx: element, jsxs: element},
         "react-native": {Keyboard: {dismiss() {}}, StyleSheet: {create: value => value}},
         "react-i18next": {useTranslation: () => ({t: key => key})},

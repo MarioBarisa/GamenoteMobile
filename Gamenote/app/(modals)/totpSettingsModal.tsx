@@ -1,5 +1,5 @@
-import {useEffect, useRef, useState} from "react";
-import {Keyboard, Linking, StyleSheet, Text, View} from "react-native";
+import {useEffect, useRef, useState, type ComponentRef} from "react";
+import {Keyboard, Linking, StyleSheet, Text, TextInput, View} from "react-native";
 import {Stack, useRouter} from "expo-router";
 import type {AuthMFAEnrollTOTPResponse, Session} from "@supabase/supabase-js";
 import {SvgXml} from "react-native-svg";
@@ -36,6 +36,8 @@ export default function TotpSettingsModal() {
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
     const disposed = useRef(false);
+    const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+    const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const inFlight = useRef(false);
     const draft = useRef<{session: Session; id: string} | null>(null);
 
@@ -43,6 +45,7 @@ export default function TotpSettingsModal() {
         disposed.current = false;
         return () => {
             disposed.current = true;
+            if (focusTimer.current) clearTimeout(focusTimer.current);
             const unfinished = draft.current;
             if (unfinished && !inFlight.current) {
                 removeUnverifiedFactor(unfinished.session, unfinished.id).catch(() => {});
@@ -63,8 +66,13 @@ export default function TotpSettingsModal() {
             const wrongPassword = typeof failure === "object" && failure !== null && "code" in failure
                 && failure.code === "invalid_credentials";
             const recoveryUnavailable = failure instanceof Error && failure.message === "recoveryUnavailable";
-            setError(wrongPassword ? "mfa.wrongPassword" : isInvalidTotp(failure) ? "mfa.invalidCode"
+            const invalidCode = isInvalidTotp(failure);
+            setError(wrongPassword ? "mfa.wrongPassword" : invalidCode ? "mfa.invalidCode"
                 : recoveryUnavailable ? "mfa.recoveryUnavailable" : "mfa.unavailable");
+            if (invalidCode) {
+                if (focusTimer.current) clearTimeout(focusTimer.current);
+                focusTimer.current = setTimeout(() => inputRef.current?.focus(), 0);
+            }
         } finally {
             inFlight.current = false;
             setBusy(false);
@@ -201,7 +209,8 @@ export default function TotpSettingsModal() {
                                 fallback={<ModalText>{t("mfa.copySeed")}</ModalText>}/>
                     </View>
                 </View>
-                <TotpCodeInput {...fieldProps} value={code} onChange={setCode} disabled={busy}/>
+                <TotpCodeInput {...fieldProps} inputRef={inputRef} value={code} onChange={setCode} disabled={busy}
+                               error={error === "mfa.invalidCode"}/>
                 <ModalButton label={t("mfa.verify")} onPress={activate} disabled={code.length !== 6 && !busy} busy={busy}/>
                 <Text selectable style={secretTextStyle}>{enrollment.totp.secret}</Text>
                 <ModalButton secondary label={t("mfa.copySeed")} disabled={busy} onPress={() => copyText(enrollment.totp.secret)}/>
