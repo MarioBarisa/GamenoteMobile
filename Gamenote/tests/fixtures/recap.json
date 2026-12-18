@@ -371,7 +371,7 @@
         "apiId": "123",
         "image": null,
         "title": "Old Hollow",
-        "value": 115,
+        "value": null,
         "detail": null,
         "catalogId": null
       },
@@ -382,17 +382,6 @@
         "apiId": "234",
         "image": null,
         "title": "Gem",
-        "value": 74,
-        "detail": null,
-        "catalogId": null
-      },
-      {
-        "id": "00000000-0000-0000-0000-000000000014",
-        "date": "2026-12-14",
-        "kind": "journey",
-        "apiId": null,
-        "image": null,
-        "title": "Expedition",
         "value": 74,
         "detail": null,
         "catalogId": null

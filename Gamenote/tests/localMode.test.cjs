@@ -342,6 +342,7 @@ function localSettings(mode, data = {}, backup = {}) {
     let actions, background, unmount;
     const {default: LocalModeSettings} = load("app/settings/local-mode.tsx", {
         "@/hooks/usePhotoPicker": {}, "@/hooks/useLocalScreenshots": {},
+        "@/hooks/useUnsavedChanges": {useUnsavedChanges: () => () => {}},
         "@/components/ScreenViewport": {ScreenViewport: "viewport", ScreenScrollView: "scroll"},
         "@/constants/layout": {screenContent: {}},
         react: {
@@ -501,28 +502,45 @@ function findElement(node, matches) {
 }
 
 const statusCommons = load("common/StatusCommons.tsx", {});
+const gameForm = load("utils/gameForm.ts", {
+    "@/common/StatusCommons": statusCommons,
+    "@/common/ProgressSources": progress,
+});
+const platformUtils = load("utils/platforms.ts", {"@/common/ProgressSources": progress});
+const libraryUtils = load("utils/gameLibrary.ts", {});
+const modalMocks = {
+    "@/components/FormMessage": {__esModule: true, default: "message"},
+    "@/components/QuickAmounts": {__esModule: true, default: "quick"},
+    "@/components/NumericInputAccessory": {__esModule: true, default: "accessory"},
+    "@/hooks/useUnsavedChanges": {useUnsavedChanges: () => () => {}},
+    "@/utils/gameForm": gameForm,
+    "@/utils/platforms": platformUtils,
+};
 
-function gameModal(data, original) {
+function gameModal(data, original, initialParams) {
     const hooks = [];
     const alerts = [];
+    const dirtyStates = [];
     let index = 0;
-    const params = original ? {game: JSON.stringify(original)} : {};
+    const params = initialParams ?? (original ? {game: JSON.stringify(original)} : {});
     const element = (type, props) => ({type, props});
     const {default: Modal} = load(original ? "app/(modals)/modalEdit.tsx" : "app/(modals)/addGameModal.tsx", {
         react: {
             useState: initial => {
                 const slot = index++;
-                const hook = hooks[slot] ?? (hooks[slot] = {value: initial});
+                const hook = hooks[slot] ?? (hooks[slot] = {value: typeof initial === "function" ? initial() : initial});
                 return [hook.value, update => { hook.value = typeof update === "function" ? update(hook.value) : update; }];
             },
             useRef: initial => {
                 const slot = index++;
                 return hooks[slot] ?? (hooks[slot] = {current: initial});
             },
+            useEffect: effect => { effect(); },
+            useCallback: callback => callback,
         },
         "react/jsx-runtime": {jsx: element, jsxs: element},
-        "react-native": {Alert: {alert: (...args) => alerts.push(args)}, Platform: {OS: "test"}, StyleSheet: {create: value => value}},
-        "expo-router": {useLocalSearchParams: () => params, useRouter: () => ({})},
+        "react-native": {Alert: {alert: (...args) => alerts.push(args)}, Platform: {OS: "test"}, Keyboard: {dismiss() {}}, StyleSheet: {create: value => value}},
+        "expo-router": {useLocalSearchParams: () => params, useRouter: () => ({back() {}, push() {}})},
         "expo-symbols": {},
         "@/components/LocalGamePhotos": {__esModule: true, default: "photos"},
         "expo-haptics": {},
@@ -538,6 +556,12 @@ function gameModal(data, original) {
         "@/services/localData": data,
         "@/common/StatusCommons": statusCommons,
         "@/common/ProgressSources": progress,
+        "@/components/FormMessage": {__esModule: true, default: "message"},
+        "@/components/QuickAmounts": {__esModule: true, default: "quick"},
+        "@/components/NumericInputAccessory": {__esModule: true, default: "accessory"},
+        "@/hooks/useUnsavedChanges": {useUnsavedChanges: dirty => { dirtyStates.push(dirty); return () => {}; }},
+        "@/utils/gameForm": gameForm,
+        "@/utils/platforms": platformUtils,
     });
     const render = () => { index = 0; return Modal(); };
     const field = key => findElement(render(), node => node.type === "field" && node.props.accessibilityLabel === key);
@@ -546,7 +570,7 @@ function gameModal(data, original) {
     const submit = () => action(original ? "editGame.saveA11y" : "addGame.addButton")();
     const setDate = (key, date) => findElement(render(), node =>
         node.props?.accessibilityLabel === `editGame.${key}DateLabel`).props.onValueChange({}, date);
-    return {render, field, select, submit, params, alerts, setDate};
+    return {render, field, select, submit, params, alerts, setDate, dirtyStates};
 }
 
 for (const status of ["wishlist", "backlog"]) {
@@ -586,7 +610,7 @@ test("Both modals reject reversed dates and preserve the timeline on replay", as
     add.setDate("start", new Date(2024, 0, 3));
     add.setDate("end", new Date(2024, 0, 2));
     add.submit();
-    assert.equal(add.alerts[0][1], "editGame.dateOrderError");
+    assert.ok(findElement(add.render(), node => node.type === "message" && node.props.children === "editGame.dateOrderError"));
     assert.equal((await data.loadLocalData()).games.length, 0);
 
     add.setDate("start", new Date(2024, 0, 2));
@@ -598,7 +622,7 @@ test("Both modals reject reversed dates and preserve the timeline on replay", as
     edit.select("Backlog", "playing");
     edit.setDate("end", new Date(2024, 0, 1));
     edit.submit();
-    assert.equal(edit.alerts[0][1], "editGame.dateOrderError");
+    assert.ok(findElement(edit.render(), node => node.type === "message" && node.props.children === "editGame.dateOrderError"));
     assert.equal((await data.loadLocalData()).games[0].status, "backlog");
 
     const replay = gameModal(data, record);
@@ -641,6 +665,44 @@ test("Game modals save automatic dates and preserve manual changes", async () =>
     assert.equal(saved.status, "dropped");
     assert.equal(saved.start_date, changed.start_date);
     assert.equal(saved.end_date, changed.end_date);
+});
+
+test("Late catalog platforms auto-select once without creating dirty state", async () => {
+    const {data} = fixture();
+    const add = gameModal(data, undefined, {game: JSON.stringify({title: "Catalog", game_id: "igdb-1", catalogPlatforms: []})});
+    add.render();
+    add.params.game = JSON.stringify({title: "Catalog", game_id: "igdb-1", catalogPlatforms: ["PC"]});
+    add.render();
+    add.render();
+    assert.equal(add.dirtyStates.at(-1), false);
+    add.select("editGame.statusDefault", "playing");
+    await add.submit();
+    const [record] = (await data.loadLocalData()).games;
+    assert.equal(record.platform, "PC");
+    assert.equal(record.progress_mode, "achievements_steam");
+    assert.equal(record.progress_unit, "achv");
+    assert.equal(record.progress_source, "PC");
+});
+
+test("Rapid repeated add and edit presses perform only one mutation", async () => {
+    const {data} = fixture();
+    let additions = 0;
+    let updates = 0;
+    const addLocalGame = data.addLocalGame;
+    const updateLocalGame = data.updateLocalGame;
+    data.addLocalGame = (...args) => { additions++; return addLocalGame(...args); };
+    data.updateLocalGame = (...args) => { updates++; return updateLocalGame(...args); };
+    const add = gameModal(data);
+    add.field("screens.localMode.gameTitle").props.onChangeText("Once");
+    add.select("editGame.platformDefault", "PC");
+    add.select("editGame.statusDefault", "playing");
+    await Promise.all([add.submit(), add.submit(), add.submit()]);
+    assert.equal(additions, 1);
+    const [record] = (await data.loadLocalData()).games;
+    const edit = gameModal(data, record);
+    await Promise.all([edit.submit(), edit.submit(), edit.submit()]);
+    assert.equal(updates, 1);
+    assert.equal((await data.loadLocalData()).games.length, 1);
 });
 
 test("Manual local entry attaches a poster and screenshots without a catalog description", async () => {
@@ -696,6 +758,7 @@ test("The game grid uses the measured viewport and keeps the visible game when i
         "@/components/GameCard": {__esModule: true, default: "full-card"},
         "@/components/GameCardCompact": {__esModule: true, default: "compact-card"},
         "@/components/GameCardSkeleton": {},
+        "react-i18next": {useTranslation: () => ({t: key => key})},
     });
     const games = Array.from({length: 30}, (_, i) => game(String(i), {db_id: String(i)}));
     const render = () => { index = 0; return GameLibraryList({games, compact: true, onDelete: async () => {}}); };
@@ -744,9 +807,14 @@ test("Jump Back In keeps the original iPhone layout and fits artwork to Duo and 
         "expo-haptics": {},
         "expo-symbols": {},
         "expo-router": {},
-        "react-i18next": {useTranslation: () => ({t: key => key})},
+        "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
         "@/components/GameLibraryList": {__esModule: true, default: "library"},
-        "@/context/localMode": {useGamePresentation: () => ({imageUrl: value => value})},
+        "@/context/localMode": {
+            useGamePresentation: () => ({imageUrl: value => value, isLocal: false}),
+            useLocalMode: () => ({activeSource: "cloud", igdbConfigured: true}),
+        },
+        "@/utils/format": {formatPlaytime: value => `${value} h`},
+        "@/hooks/useGameStatus": {useGameStatus: () => ({changeStatus: async () => {}, busy: false})},
         "@/context/theme": {useTheme: () => ({themeColors: {}})},
         "@/context/settings": {useSettings: () => ({compactCards: false})},
         "@/hooks/useUserGames": {useUserGames: () => ({games: [{status: "paused", image_url: "cover"}]})},
@@ -834,6 +902,7 @@ test("Search hides results from the previous profile before the new catalog resp
             useEffect: callback => { effect = callback; },
             useCallback: callback => callback,
             useMemo: callback => callback(),
+            useRef: initial => ({current: initial}),
         },
         "react/jsx-runtime": {Fragment: "fragment", jsx: element, jsxs: element},
         "react-native": {TouchableOpacity: "button", StyleSheet: {create: value => value}},
@@ -842,7 +911,9 @@ test("Search hides results from the previous profile before the new catalog resp
         "expo-haptics": {ImpactFeedbackStyle: {Light: "light"}, impactAsync: async () => {}},
         "expo-router": {Stack: {Screen: "header"}, useRouter: () => ({}), useIsFocused: () => focused},
         "expo-router/react-navigation": {useFocusEffect() {}},
-        "react-i18next": {useTranslation: () => ({t: key => key})},
+        "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
+        "@/hooks/useRecentSearches": {useRecentSearches: () => ({items: [], save() {}, remove() {}, clear() {}})},
+        "@/utils/gameLibrary": libraryUtils,
         "@/components/ScreenViewport": {ScreenFlatList: "catalog"},
         "@/components/GameLibraryList": {__esModule: true, default: "library"},
         "@/constants/layout": {screenContent: {}},
@@ -914,7 +985,8 @@ test("A referenced IGDB game can only be added after its details load successful
         },
         "expo-image": {},
         "expo-symbols": {},
-        "react-i18next": {useTranslation: () => ({t: key => key})},
+        "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
+        "@/utils/format": {formatCalendarDate: () => ""},
         "@/context/localMode": {useGamePresentation: () => ({isLocal: true, imageUrl: value => value})},
         "@/context/theme": {useTheme: () => ({themeColors: {}})},
         "@/components/ImageGallery": {},
@@ -954,15 +1026,29 @@ test("A local game edit saves by database ID when the catalog ID is empty", asyn
     const element = (type, props) => ({type, props});
     const updates = [];
     const alerts = [];
+    let arrayStateIndex = 0;
     const {default: ModalEdit} = load("app/(modals)/modalEdit.tsx", {
+        ...modalMocks,
         "@/components/LocalGamePhotos": {__esModule: true, default: "photos"},
         "@/constants/layout": {screenContent: {}},
-        react: {useState: initial => [Array.isArray(initial) ? ["new-group"] : initial, () => {}]},
+        react: {
+            useState: initial => {
+                const value = typeof initial === "function" ? initial() : initial;
+                if (Array.isArray(value)) {
+                    arrayStateIndex += 1;
+                    return [arrayStateIndex === 2 ? ["new-group"] : value, () => {}];
+                }
+                return [value, () => {}];
+            },
+            useRef: initial => ({current: initial}),
+            useEffect: () => {},
+            useCallback: callback => callback,
+        },
         "react/jsx-runtime": {jsx: element, jsxs: element},
-        "react-native": {Alert: {alert: title => alerts.push(title)}, Platform: {OS: "test"}, StyleSheet: {create: value => value}},
+        "react-native": {Alert: {alert: title => alerts.push(title)}, Platform: {OS: "test"}, Keyboard: {dismiss() {}}, StyleSheet: {create: value => value}},
         "expo-router": {
-            useLocalSearchParams: () => ({game: JSON.stringify({db_id: "local-id", game_id: "", title: "Mirrored game", status: "unknown"})}),
-            useRouter: () => ({}),
+            useLocalSearchParams: () => ({game: JSON.stringify({db_id: "local-id", game_id: "", title: "Mirrored game", status: "playing"})}),
+            useRouter: () => ({back() {}}),
         },
         "expo-symbols": {},
         "expo-haptics": {},
@@ -980,9 +1066,9 @@ test("A local game edit saves by database ID when the catalog ID is empty", asyn
     findElement(ModalEdit(), node => node.props?.accessibilityLabel === "editGame.saveA11y").props.onPress();
     await Promise.resolve();
     assert.equal(updates[0][0], "local-id");
-    assert.equal(updates[0][1].status, undefined);
+    assert.equal(updates[0][1].status, "playing");
     assert.deepEqual(updates[0][2], {add: ["new-group"], remove: ["old-group"]});
-    assert.deepEqual(alerts, ["editGame.savedTitle"]);
+    assert.deepEqual(alerts, []);
 });
 
 test("Editing a deleted cloud game explains the failure without updating groups", async () => {
@@ -991,13 +1077,22 @@ test("Editing a deleted cloud game explains the failure without updating groups"
     const alerts = [];
     let closed = false;
     const {default: ModalEdit} = load("app/(modals)/modalEdit.tsx", {
+        ...modalMocks,
         "@/components/LocalGamePhotos": {__esModule: true, default: "photos"},
         "@/constants/layout": {screenContent: {}},
-        react: {useState: value => [Array.isArray(value) ? [] : value, () => {}]},
+        react: {
+            useState: value => {
+                const initial = typeof value === "function" ? value() : value;
+                return [Array.isArray(initial) ? [] : initial, () => {}];
+            },
+            useRef: initial => ({current: initial}),
+            useEffect: () => {},
+            useCallback: callback => callback,
+        },
         "react/jsx-runtime": {jsx: element, jsxs: element},
-        "react-native": {Alert: {alert: (...args) => alerts.push(args)}, Platform: {OS: "test"}, StyleSheet: {create: value => value}},
+        "react-native": {Alert: {alert: (...args) => alerts.push(args)}, Platform: {OS: "test"}, Keyboard: {dismiss() {}}, StyleSheet: {create: value => value}},
         "expo-router": {
-            useLocalSearchParams: () => ({game: JSON.stringify({db_id: "deleted", game_id: "42", title: "Game"})}),
+            useLocalSearchParams: () => ({game: JSON.stringify({db_id: "deleted", game_id: "42", title: "Game", status: "playing"})}),
             useRouter: () => ({back: () => { closed = true; }}),
         },
         "expo-symbols": {}, "expo-haptics": {}, "@react-native-community/datetimepicker": {},
@@ -1784,6 +1879,21 @@ test("The native picker selects one avatar or poster and multiple ordered screen
     assert.deepEqual(data.getLocalState().avatar, await photo(9).bytes());
     assert.deepEqual(sizes, [512, 1440, 2560, 2560, 512]);
     assert.equal(deleted.length, 6);
+});
+
+test("Local group metadata and memberships commit atomically", async () => {
+    const {data, saved, failNext} = fixture();
+    const first = await data.addLocalGame(game("First"));
+    const second = await data.addLocalGame(game("Second"));
+    const group = await data.createLocalGroup({name: "Group", rating: null, type: "collection"}, [first.db_id]);
+    await data.updateLocalGroup(group.id, {name: "Updated"}, [second.db_id]);
+    const updated = await data.loadLocalData();
+    assert.equal(updated.groups[0].name, "Updated");
+    assert.deepEqual(updated.game_groups.map(link => link.game_id), [second.db_id]);
+    const before = await saved();
+    failNext();
+    await assert.rejects(data.updateLocalGroup(group.id, {name: "Failed"}, [first.db_id]));
+    assert.deepEqual(await saved(), before);
 });
 
 test("Recap reads the web fixture from SQLite after reopening offline", async () => {

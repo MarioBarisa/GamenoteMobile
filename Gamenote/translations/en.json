@@ -44,8 +44,6 @@
     "oldSaveDetail": "You started before this year and recorded the finish on {{date}}.",
     "gemTitle": "Hidden gem",
     "gemDetail": "Your current saved rating is 5/5. The saved catalog score is {{value}}/100.",
-    "journeyTitle": "Longest journey",
-    "journeyDetail": "{{value}} days passed between the recorded start and finish.",
     "quickTitle": "Quick finish",
     "quickDetail": "You recorded the start and finish on the same day, {{date}}.",
     "oldestTitle": "Back in time",
@@ -125,7 +123,8 @@
     "passwordRequirements": "Enter matching passwords with at least eight characters.",
     "passwordSaveError": "Your password couldn’t be saved. Try again.",
     "achievement": "Account secured",
-    "achievementDescription": "Enable TOTP."
+    "achievementDescription": "Enable TOTP.",
+    "codePlaceholder": "000000"
   },
   "libraryShare": {
     "title": "Share Gamenote",
@@ -251,7 +250,8 @@
       "legacyRemaining": "The old local profile JSON file is still on this device.",
       "deleteLegacy": "Delete old file",
       "deleteLegacyConfirmation": "The old JSON file may contain different data. Permanently delete it? Your current library will be preserved.",
-      "retry": "Try again"
+      "retry": "Try again",
+      "profileNameError": "Enter a profile name."
     },
     "homeTitle": "Currently playing",
     "favoritesTitle": "Your Gamenote",
@@ -270,13 +270,41 @@
     "playtime": "Total playtime",
     "completedGames": "Completed games",
     "playToday": "Play today!",
-    "allPlayed": "You have no paused or backlog games. GG!"
+    "allPlayed": "You have no paused or backlog games. GG!",
+    "jumpBack": "Jump back in!",
+    "another": "Another suggestion",
+    "findFirst": "Find your first game",
+    "addFirst": "Add your first game",
+    "empty": "You have no games yet.",
+    "noPlaying": "No Playing games.",
+    "showBacklog": "Show Backlog",
+    "statsA11y": "Open {{name}}"
   },
   "favorites": {
     "filterPlaying": "Playing",
     "filterPaused": "Paused",
     "allGames": "All games",
-    "sortLabel": "Sort games"
+    "sortLabel": "Sort games",
+    "filter": {
+      "top_rated": "5/5",
+      "high_rated": "4/5+",
+      "completed": "Completed",
+      "playing": "Playing",
+      "paused": "Paused",
+      "dropped": "Dropped",
+      "backlog": "Backlog",
+      "wishlist": "Wishlist"
+    },
+    "sort": {
+      "recent": "Recently added",
+      "oldest": "Oldest added",
+      "title_asc": "Title A–Z",
+      "title_desc": "Title Z–A",
+      "rating_desc": "Highest rating",
+      "rating_asc": "Lowest rating",
+      "playtime_desc": "Most hours",
+      "playtime_asc": "Least hours"
+    }
   },
   "search": {
     "placeholderMyGames": "Search your Gamenote",
@@ -291,7 +319,15 @@
     "rawgSearching": "Searching...",
     "loginRequired": "Please log in to search the Gamenote database.",
     "inLibrary": "Added to Gamenote",
-    "viewInLibrary": "View in Gamenote"
+    "viewInLibrary": "View in Gamenote",
+    "error": "Search failed. Check your connection and try again.",
+    "retry": "Try again",
+    "recent": "Recent searches",
+    "clearRecent": "Clear all",
+    "removeRecent": "Remove search {{query}}",
+    "searchHint": "Switch between your library and the catalog",
+    "collectionPlatforms": "In collection · {{platforms}}",
+    "chooseRecord": "Choose a game record"
   },
   "profile": {
     "confirmPasswordChangeTitle": "Confirm password change",
@@ -307,7 +343,6 @@
     "completed": "Completed",
     "completionRate": "Completion rate",
     "avgPlaytime": "AVG playtime",
-    "inDays": "In days",
     "favoriteGame": "Favorite game",
     "favoriteGenre": "Favorite genre",
     "achievementsTitle": "Gamenote achievements",
@@ -355,12 +390,16 @@
     "manageAccountDeleteSuccess": "Account deleted.",
     "manageAccountAvatarUrlLabel": "Profile picture URL",
     "manageAccountAvatarUrlPlaceholder": "Paste image URL here",
-    "manageAccountAvatarSaved": "Profile picture updated!"
+    "manageAccountAvatarSaved": "Profile picture updated!",
+    "playing": "Playing",
+    "manageAccountSaveError": "Your changes could not be saved. Try again.",
+    "manageAccountDeleteError": "The account could not be deleted. Try again."
   },
   "groups": {
     "title": "Groups",
     "addA11y": "Add new group",
     "empty": "You don't have any groups yet.",
+    "emptyGames": "This group has no games yet.",
     "openA11y": "Open group {{name}}",
     "notFound": "Group not found",
     "editA11y": "Edit group",
@@ -368,9 +407,25 @@
     "createdLabel": "Group created: ",
     "gameCountLabel": "games",
     "gameCountFew": "games",
-    "gameCountSingle": "game"
+    "gameCountSingle": "game",
+    "loadError": "Could not load groups.",
+    "membershipError": "Could not save the group change.",
+    "searchPlaceholder": "Search games in this group",
+    "emptyFiltered": "No games match your search.",
+    "clearSearch": "Clear search",
+    "sort": "Sort games",
+    "sortTitle": "Title",
+    "sortRating": "Rating",
+    "sortHours": "Playtime",
+    "completedProgress": "Completed",
+    "addGames": "Add games",
+    "partialError": "The group was saved, but some links failed.",
+    "retryMemberships": "Retry failed links",
+    "nameRequired": "Enter a group name.",
+    "sortDefault": "Default",
+    "retry": "Try again"
   },
-    "onboarding": {
+  "onboarding": {
     "localMode": {
       "title": "Set up IGDB",
       "credentialsDescription": "Register an app in the Twitch Developer Console and create a Client ID and Client Secret. They are encrypted on this device and used only to authenticate with Twitch and search the IGDB catalog.",
@@ -447,7 +502,15 @@
     "progressDefault": "Select",
     "playtimePlaceholder": "e.g. 120",
     "achievementPlaceholder": "0",
-    "groupsSection": "Groups:"
+    "groupsSection": "Groups:",
+    "playtimeError": "Enter a valid number of hours (0 or more).",
+    "quickPlaytime": "Quick playtime",
+    "quickProgress": "Quick progress",
+    "ratingValue": "Rating {{rating}} out of 5",
+    "removeStartDate": "Remove start date",
+    "removeEndDate": "Remove end date",
+    "partialGroupError": "The game was saved, but some group changes failed. Retry only the failed operations.",
+    "retryGroups": "Retry failed groups"
   },
   "addGame": {
     "title": "Add to Gamenote",
@@ -457,7 +520,9 @@
     "requiredField": "This field is required",
     "requiredAlert": "Please fill in all required fields.",
     "includeDescription": "Include description",
-    "groupsSection": "Groups:"
+    "groupsSection": "Groups:",
+    "partialGroupError": "The game was saved, but adding it to some groups failed. Retry only the failed links.",
+    "retryGroups": "Retry failed groups"
   },
   "addGroup": {
     "nameMissingTitle": "Name missing",
@@ -499,7 +564,10 @@
     "deleteErrorMessage": "The game was not deleted. Try again.",
     "actionEdit": "Edit",
     "actionDelete": "Delete",
-    "openA11y": "Open game details {{title}}"
+    "openA11y": "Open game details {{title}}",
+    "actionStatus": "Change status",
+    "playtimeOnPlatform": "{{hours}} via {{platform}}",
+    "onPlatform": "via {{platform}}"
   },
   "gameDetails": {
     "notFound": "Game not found",
@@ -523,7 +591,22 @@
     "groupsSection": "Groups",
     "progressLabel": "Progress",
     "noPrequel": "No prequel",
-    "noSequel": "No sequel"
+    "noSequel": "No sequel",
+    "showMore": "Show more",
+    "showLess": "Show less",
+    "copyTitle": "Copy title",
+    "copyLink": "Copy link",
+    "copyNotes": "Copy notes",
+    "copied": "Copied",
+    "copyError": "Copying failed",
+    "editPlaytime": "Edit playtime",
+    "editRating": "Edit rating",
+    "editStatus": "Edit status",
+    "editProgress": "Edit progress",
+    "editNotes": "Edit notes",
+    "editDates": "Edit dates",
+    "platforms": "Platforms",
+    "notAvailable": "N/A"
   },
   "errorBoundary": {
     "title": "Something went wrong",
@@ -557,5 +640,24 @@
     "accentColorDesc": "Choose the app highlight color.",
     "accentDefault": "Default",
     "accentCustom": "Custom color"
+  },
+  "form": {
+    "done": "Done",
+    "discardTitle": "Discard changes?",
+    "discardMessage": "Unsaved changes will be lost.",
+    "keepEditing": "Keep editing",
+    "discard": "Discard changes"
+  },
+  "library": {
+    "emptyTitle": "No games yet",
+    "emptyMessage": "Add your first game or search the catalog.",
+    "noResultsTitle": "No games found",
+    "noResultsFiltered": "No games match the selected filters: {{filters}}.",
+    "noSearchResults": "No games match your search.",
+    "activeFilters": "{{filters}} · {{count}} games",
+    "resetFilters": "Reset filters",
+    "retry": "Try again",
+    "loadError": "Could not load your library",
+    "loadErrorMessage": "Check your connection and try again. Your existing data is preserved."
   }
 }

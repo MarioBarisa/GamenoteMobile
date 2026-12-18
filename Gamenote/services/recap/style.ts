@@ -117,8 +117,8 @@ export function platformHours(review: Review) {
 }
 
 export function formatters(lang: string, year: number) {
-    const locale = lang === "hr" ? "hr-HR" : "en-US";
-    const number = new Intl.NumberFormat(locale, {maximumFractionDigits: 1});
+    const locale = lang.toLowerCase().startsWith("hr") ? "hr-HR" : "en-US";
+    const number = new Intl.NumberFormat(locale, {maximumFractionDigits: 2});
     return {
         number: (value: number) => number.format(value),
         date: (value: string, withYear = true) => new Date(value + "T00:00:00Z").toLocaleDateString(locale, {

@@ -14,18 +14,20 @@ type Props = {
     options: Option[];
     selected?: string | null;
     onSelect: (value: string) => void;
+    disabled?: boolean;
 };
 
 const TRIGGER_SIZE = 44;
 
 // Nativni iOS menu za odabir vrijednosti
-export default function SelectMenu({label, systemImage, iconColor, trigger, options, selected, onSelect}: Props) {
+export default function SelectMenu({label, systemImage, iconColor, trigger, options, selected, onSelect, disabled = false}: Props) {
     const {themeColors: c} = useTheme();
 
     // Vlastita RN ikona: prikaz gore, nevidljivi menu hvata dodir
     if (trigger) {
         return (
-            <View style={styles.triggerWrap}>
+            <View style={[styles.triggerWrap, {opacity: disabled ? 0.45 : 1}]} pointerEvents={disabled ? "none" : "auto"}
+                  accessibilityState={{disabled}}>
                 <View pointerEvents="none">{trigger}</View>
                 {/* Nevidljivi nativni menu hvata dodir */}
                 <Host alignment="center" style={[StyleSheet.absoluteFill, styles.nativeOverlay]}>
@@ -38,7 +40,7 @@ export default function SelectMenu({label, systemImage, iconColor, trigger, opti
                                 key={option.value}
                                 label={option.label}
                                 systemImage={(selected === option.value ? "checkmark" : option.systemImage) as any}
-                                onPress={() => onSelect(option.value)}
+                                onPress={() => { if (!disabled) onSelect(option.value); }}
                             />
                         ))}
                     </Menu>
@@ -65,18 +67,21 @@ export default function SelectMenu({label, systemImage, iconColor, trigger, opti
     );
 
     return (
-        <Host alignment="center" matchContents style={{alignSelf: "center"}}>
-            <Menu label={defaultTrigger}>
-                {options.map((option) => (
-                    <Button
-                        key={option.value}
-                        label={option.label}
-                        systemImage={(selected === option.value ? "checkmark" : option.systemImage) as any}
-                        onPress={() => onSelect(option.value)}
-                    />
-                ))}
-            </Menu>
-        </Host>
+        <View accessible accessibilityRole="button" accessibilityState={{disabled}} pointerEvents={disabled ? "none" : "auto"}
+              style={{alignSelf: "center", opacity: disabled ? 0.45 : 1}}>
+            <Host alignment="center" matchContents style={{minWidth: TRIGGER_SIZE, minHeight: TRIGGER_SIZE, justifyContent: "center"}}>
+                <Menu label={defaultTrigger}>
+                    {options.map((option) => (
+                        <Button
+                            key={option.value}
+                            label={option.label}
+                            systemImage={(selected === option.value ? "checkmark" : option.systemImage) as any}
+                            onPress={() => { if (!disabled) onSelect(option.value); }}
+                        />
+                    ))}
+                </Menu>
+            </Host>
+        </View>
     );
 }
 

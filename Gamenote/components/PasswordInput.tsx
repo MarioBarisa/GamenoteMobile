@@ -1,10 +1,10 @@
-import {useState} from "react";
-import {Pressable, StyleSheet, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle} from "react-native";
+import {useState, type ComponentPropsWithRef} from "react";
+import {Pressable, StyleSheet, TextInput, View, type StyleProp, type ViewStyle} from "react-native";
 import {SymbolView} from "expo-symbols";
 import {useTranslation} from "react-i18next";
 import {useTheme} from "@/context/theme";
 
-export default function PasswordInput({containerStyle, editable = true, style, ...props}: TextInputProps & {
+export default function PasswordInput({containerStyle, editable = true, style, ...props}: ComponentPropsWithRef<typeof TextInput> & {
     containerStyle?: StyleProp<ViewStyle>;
 }) {
     const {t} = useTranslation();

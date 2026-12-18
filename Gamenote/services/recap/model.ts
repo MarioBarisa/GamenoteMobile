@@ -21,7 +21,7 @@ export type Favorite = Milestone & {
     achievements?: number | null;
     achievementKind?: string | null;
 };
-export const priorities = ["oldSave", "gem", "journey", "quick", "oldest", "devices", "unlocked", "hours"] as const;
+export const priorities = ["oldSave", "gem", "quick", "oldest", "devices", "unlocked", "hours"] as const;
 export type Story = Milestone & {
     kind: typeof priorities[number];
     value?: number | null;

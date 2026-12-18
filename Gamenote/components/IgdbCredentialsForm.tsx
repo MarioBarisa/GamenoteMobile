@@ -1,10 +1,11 @@
-import {useState} from "react";
+import {useRef, useState} from "react";
 import {Linking, Pressable, Text, TextInput} from "react-native";
 import {useTranslation} from "react-i18next";
 import {ModalButton, ModalInput, ModalText} from "@/components/AccountModal";
 import {useLocalMode} from "@/context/localMode";
 import {useTheme} from "@/context/theme";
 import {saveIgdbCredentials} from "@/services/igdbApi";
+import {useUnsavedChanges} from "@/hooks/useUnsavedChanges";
 
 export default function IgdbCredentialsForm({onSaved}: {onSaved: () => void}) {
     const {t} = useTranslation();
@@ -14,8 +15,12 @@ export default function IgdbCredentialsForm({onSaved}: {onSaved: () => void}) {
     const [clientSecret, setClientSecret] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(false);
+    const savingRef = useRef(false);
+    useUnsavedChanges(Boolean(clientId || clientSecret), busy);
 
     async function save() {
+        if (savingRef.current) return;
+        savingRef.current = true;
         setBusy(true);
         setError(false);
         try {
@@ -27,6 +32,7 @@ export default function IgdbCredentialsForm({onSaved}: {onSaved: () => void}) {
         } catch {
             setError(true);
         } finally {
+            savingRef.current = false;
             setBusy(false);
         }
     }

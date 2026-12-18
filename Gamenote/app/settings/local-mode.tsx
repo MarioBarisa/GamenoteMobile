@@ -15,6 +15,7 @@ import {ColorPicker, Host} from "@expo/ui/swift-ui";
 import {accessibilityLabel, labelsHidden} from "@expo/ui/swift-ui/modifiers";
 import {exportBackup, importBackup} from "@/services/localBackup";
 import {useLocalMode} from "@/context/localMode";
+import {useUnsavedChanges} from "@/hooks/useUnsavedChanges";
 import {useTheme} from "@/context/theme";
 import {addLocalTracker, removeLocalTracker, setLocalTrackerColor, deleteLegacyFile, LOCAL_PLATFORMS, localImageUrl, setLocalPlatforms, setLocalProfile,
     type LocalProfile} from "@/services/localData";
@@ -53,6 +54,8 @@ function ProfileFields({profile}: {profile: LocalProfile}) {
     const [picking, setPicking] = useState(false);
     const [error, setError] = useState<string>();
     const [saving, setSaving] = useState(false);
+    const savingRef = useRef(false);
+    useUnsavedChanges(name !== profile.name || photo !== undefined, saving || picking);
     const preview = photo === undefined ? savedPhoto ?? localImageUrl(profile.profileUrl) : photo?.uri;
 
     async function chooseAvatar() {
@@ -69,14 +72,21 @@ function ProfileFields({profile}: {profile: LocalProfile}) {
     }
 
     async function save() {
+        if (savingRef.current || picking) return;
+        if (!name.trim()) {
+            setError("screens.localMode.profileNameError");
+            return;
+        }
+        savingRef.current = true;
         setSaving(true);
         setError(undefined);
         try {
-            await setLocalProfile({...profile, name}, photo ? await photo.bytes() : photo);
+            await setLocalProfile({...profile, name: name.trim()}, photo ? await photo.bytes() : photo);
             setPhoto(undefined);
         } catch {
             setError("screens.localMode.storageError");
         } finally {
+            savingRef.current = false;
             setSaving(false);
         }
     }
@@ -117,6 +127,7 @@ export default function LocalModeSettings() {
     const [showCredentials, setShowCredentials] = useState(false);
     const [deleting, setDeleting] = useState(false);
     const pendingColor = useRef<{tracker: boolean; name: string; value: string; timer: ReturnType<typeof setTimeout>} | null>(null);
+    useUnsavedChanges(Boolean(platform.trim() || tracker.trim() || color !== DEFAULT_COLOR || trackerColor !== DEFAULT_COLOR), deleting || !!backup);
 
     async function updateTracker(removeKey?: string) {
         setTrackerError(undefined);

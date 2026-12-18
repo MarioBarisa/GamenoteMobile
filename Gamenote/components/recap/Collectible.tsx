@@ -5,7 +5,7 @@ import {useTranslation} from "react-i18next";
 import type Svg from "react-native-svg";
 import type {File} from "expo-file-system";
 import type {Review} from "@/services/recap/model";
-import {highlight, type Palette} from "@/services/recap/style";
+import {formatters, highlight, type Palette} from "@/services/recap/style";
 import {cardImage, cardSize, preparePng, savePng} from "@/services/recap/png";
 import {removeCachedPhoto} from "@/services/localPhotos";
 import {Arrival} from "./Arrival";
@@ -40,7 +40,8 @@ function useImage(slot: "poster" | "avatar", source: Props["avatar"], local: boo
 }
 
 export function Collectible({review, colors, account, reduced, avatar, local}: Props) {
-    const {t} = useTranslation();
+    const {t, i18n} = useTranslation();
+    const {number} = formatters(i18n.language, review.year);
     const [width, setWidth] = useState(0);
     const [file, setFile] = useState<File>();
     const [error, setError] = useState("");
@@ -90,7 +91,8 @@ export function Collectible({review, colors, account, reduced, avatar, local}: P
         <View style={{width: "100%", aspectRatio: 1}} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
             {width > 0 && <Arrival width={width} reduced={reduced} base={colors.base}>
                 <View accessible collapsable={false} accessibilityLabel={[t("recap.collectible"), review.year, account,
-                    game?.title, t("recap.playtime"), review.totals.hours, t("recap.started"), review.totals.started,
+                    game?.title, t("recap.playtime"), t("recap.hoursShort", {hours: number(review.totals.hours)}),
+                    t("recap.started"), review.totals.started,
                     t("recap.finished"), review.totals.finished].join(" · ")}
                     style={{width: cardSize, height: cardSize, transform: [{scale: width / cardSize}]}}>
                     <Card svg={svg} review={review} account={account} size={cardSize} colors={colors}

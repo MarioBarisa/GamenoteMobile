@@ -16,6 +16,9 @@ import type {ViewInstance} from "react-native";
 import GameContextMenu, {MenuAnchor} from "@/components/GameContextMenu";
 import TCGFoilOverlay from "@/components/TCGFoilOverlay";
 import {useTCGFoil} from "@/hooks/useTCGFoil";
+import {useGameStatus} from "@/hooks/useGameStatus";
+import {formatPlaytime} from "@/utils/format";
+import {validRating} from "@/utils/gameLibrary";
 
 interface Props {
   game: Game
@@ -25,13 +28,14 @@ interface Props {
 }
 
 export default memo(function GameCard({ game, tab, width, onDelete }: Props) {
-  const {t: tr} = useTranslation();
+  const {t: tr, i18n} = useTranslation();
   const { theme } = useTheme()
   const t = colors[theme]
     const isLargeScreen = width >= 368;
     const cardRef = useRef<ViewInstance>(null);
     const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
     const [menuVisible, setMenuVisible] = useState(false);
+  const {changeStatus, busy: statusBusy} = useGameStatus(game);
 
   const handlePress = () => {
       router.push({
@@ -134,10 +138,11 @@ export default memo(function GameCard({ game, tab, width, onDelete }: Props) {
                         ) : null}
 
 
-                        {typeof game.rating === 'number' ? (
-                            <View style={styles.ratingRow}>
+                        {validRating(game.rating) ? (
+                            <View style={styles.ratingRow} accessible accessibilityLabel={tr('editGame.ratingValue', {rating: game.rating})}>
                                 {[1,2,3,4,5].map(star => (
                                     <SymbolView
+                                        accessible={false}
                                         key={star}
                                         name={star <= game.rating! ? 'star.fill' : 'star'}
                                     size={isLargeScreen ? 16 : 14}
@@ -161,8 +166,8 @@ export default memo(function GameCard({ game, tab, width, onDelete }: Props) {
                             ]}>
                                 <Text style={[styles.badgePlaytime, {color: platform.text, fontSize: isLargeScreen ? 13 : 11}]}>
                                     {typeof game.play_time === 'number'
-                                      ? `${game.play_time}h via ${platform.label}`
-                                      : `via ${platform.label}`}
+                                      ? tr('gameCard.playtimeOnPlatform', {hours: formatPlaytime(game.play_time, i18n.language), platform: platform.label})
+                                      : tr('gameCard.onPlatform', {platform: platform.label})}
                                 </Text>
                             </View>
                         ) : null}
@@ -214,6 +219,9 @@ export default memo(function GameCard({ game, tab, width, onDelete }: Props) {
           onDismiss={() => setMenuAnchor(null)}
           onEdit={handleEdit}
           onDelete={handleDelete}
+          currentStatus={game.status}
+          onStatus={changeStatus}
+          statusBusy={statusBusy}
       />}
       </>
   )

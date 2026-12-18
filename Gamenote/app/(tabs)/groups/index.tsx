@@ -1,7 +1,7 @@
 import {screenContent} from "@/constants/layout";
 import {ScreenFlatList} from "@/components/ScreenViewport";
 import GroupPoster from "@/components/GroupPoster";
-import {RefreshControl, Text, View, StyleSheet, TouchableOpacity} from "react-native";
+import {ActivityIndicator, Pressable, RefreshControl, Text, View, StyleSheet, TouchableOpacity} from "react-native";
 import {useTheme} from "@/context/theme";
 import {useGroups} from "@/context/GroupsContext";
 import {useUserGames} from "@/hooks/useUserGames";
@@ -9,21 +9,26 @@ import {useMemo} from "react";
 import {router} from "expo-router";
 import {SymbolView} from "expo-symbols";
 import {useTranslation} from "react-i18next";
+import {indexGamesById, validRating} from "@/utils/gameLibrary";
 
 
 
 export default function GroupsIndex() {
     const {t: tr} = useTranslation();
     const {themeColors: t} = useTheme();
-    const {groups, getGamesInGroup, refreshGroups, isLoading: isLoadingGroups} = useGroups();
+    const {groups, getGamesInGroup, refreshGroups, isLoading: isLoadingGroups, error: groupsError} = useGroups();
 
     const getGameCountLabel = (n: number) => {
         if (n === 1) return `${n} ${tr("groups.gameCountSingle")}`;
         if (n >= 2 && n <= 4) return `${n} ${tr("groups.gameCountFew")}`;
         return `${n} ${tr("groups.gameCountLabel")}`;
     };
-    const {games, refresh: refreshGames, isLoading: isLoadingGames} = useUserGames();
-    const gamesMap = useMemo(() => new Map(games.map(g => [g.db_id ?? g.game_id, g])), [games]);
+    const {games, refresh: refreshGames, isLoading: isLoadingGames, error: gamesError} = useUserGames();
+    const gamesMap = useMemo(() => indexGamesById(games), [games]);
+    const loadError = groupsError || gamesError;
+    const retry = () => {
+        void Promise.allSettled([refreshGames(), refreshGroups()]);
+    };
 
     const getGroupGameImages = (gameIds: string[]) => {
         const found = gameIds
@@ -40,17 +45,22 @@ export default function GroupsIndex() {
             refreshControl={
               <RefreshControl
                 refreshing={isLoadingGroups || isLoadingGames}
-                onRefresh={() => { refreshGames(); refreshGroups(); }}
+                onRefresh={retry}
                 tintColor={t.accent}
               />
             }
             data={groups}
             keyExtractor={group => group.id}
-            ListEmptyComponent={
-                <Text style={{color: t.text, fontSize: 26, fontWeight: "bold", textAlign: "center", padding: 32}}>
+            ListEmptyComponent={<View style={{alignItems: "center", justifyContent: "center", padding: 32, gap: 12, flexGrow: 1}}>
+                {isLoadingGroups || isLoadingGames ? <ActivityIndicator color={t.accent}/> : loadError ? <>
+                    <Text accessibilityRole="alert" style={{color: t.destructive, textAlign: "center"}}>{tr("groups.loadError")}</Text>
+                    <Pressable accessibilityRole="button" onPress={retry} style={{minHeight: 44, justifyContent: "center"}}>
+                        <Text style={{color: t.accent, fontWeight: "700"}}>{tr("groups.retry")}</Text>
+                    </Pressable>
+                </> : <Text style={{color: t.text, fontSize: 26, fontWeight: "bold", textAlign: "center"}}>
                     {tr("groups.empty")}
-                </Text>
-            }
+                </Text>}
+            </View>}
             renderItem={({item: group}) => {
                 const gameIds = getGamesInGroup(group.id);
                 const groupGames = getGroupGameImages(gameIds);
@@ -77,10 +87,11 @@ export default function GroupsIndex() {
                                     }}>{group.type}</Text>
                                 )}
                             </View>
-                            {typeof group.rating === 'number' ? (
-                                <View style={styles.ratingRow}>
+                            {validRating(group.rating) ? (
+                                <View style={styles.ratingRow} accessible accessibilityLabel={tr("editGame.ratingValue", {rating: group.rating})}>
                                     {[1, 2, 3, 4, 5].map(star => (
                                         <SymbolView
+                                            accessible={false}
                                             key={star}
                                             name={star <= group.rating! ? 'star.fill' : 'star'}
                                             style={{width: 22, height: 22}}

@@ -75,8 +75,6 @@ export async function getGameAchievements(id: string) {
       achievementCount = gameDetails.parent_achievements.length
     }
 
-    console.log(`Game: ${gameDetails.name}, Achievements count: ${achievementCount}`)
-
     return {
       count: achievementCount,
       results: gameDetails.parent_achievements || []

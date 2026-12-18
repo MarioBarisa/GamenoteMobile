@@ -5,7 +5,7 @@ import {useAuth} from "@/context/auth";
 import {supabase} from "@/services/supabase";
 import {useLocalMode} from "@/context/localMode";
 import {addLocalGameToGroup, createLocalGroup, deleteLocalGroup, loadLocalData, LOCAL_USER_ID,
-    removeLocalGameFromGroup, updateLocalGroup} from "@/services/localData";
+    removeLocalGameFromGroup, updateLocalGroup, localUuid} from "@/services/localData";
 import * as groupsApi from "@/services/groupsApi";
 
 
@@ -15,7 +15,7 @@ type GroupsContextType = {
     isLoading: boolean;
     error: string | null;
     addGroup: (group: Omit<Group, "id" | "created_at"> & Partial<Pick<Group, "id" | "created_at">>, gameIds?: string[]) => Promise<Group | undefined>;
-    updateGroup: (groupId: string, payload: Partial<Group>) => Promise<void>;
+    updateGroup: (groupId: string, payload: Partial<Group>, gameIds?: string[]) => Promise<void>;
     removeGroup: (groupId: string) => Promise<void>;
     addGameToGroup: (gameId: string, groupId: string) => Promise<void>;
     removeGameFromGroup: (gameId: string, groupId: string) => Promise<void>;
@@ -33,7 +33,7 @@ function initialGroupState(owner: string | null, isCloud: boolean, revision = 0)
         revision,
         groups: owner ? [] as Group[] : MOCK_GROUPS,
         gameGroups: owner ? [] as GameGroup[] : MOCK_GAME_GROUPS,
-        isLoading: false,
+        isLoading: Boolean(owner && isCloud),
         error: null as string | null,
     };
 }
@@ -78,7 +78,7 @@ function useLocalGroups(): GroupsContextType {
         groups, gameGroups, isLoading: !document && !storageError,
         error: storageError ? "screens.localMode.storageError" : null,
         addGroup: async (group, gameIds) => ({...await createLocalGroup({name: group.name, type: group.type, rating: group.rating}, gameIds), user_id: LOCAL_USER_ID}),
-        updateGroup: async (id, changes) => { await updateLocalGroup(id, changes); },
+        updateGroup: async (id, changes, gameIds) => { await updateLocalGroup(id, changes, gameIds); },
         removeGroup: deleteLocalGroup,
         addGameToGroup: addLocalGameToGroup,
         removeGameFromGroup: removeLocalGameFromGroup,
@@ -119,6 +119,8 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
         pending.current?.abort();
         const controller = new AbortController();
         pending.current = controller;
+        setIsLoading(true);
+        setError(null);
         return Promise.all([
             groupsApi.listGroups(owner, controller.signal),
             groupsApi.listMemberships(owner, controller.signal),
@@ -130,10 +132,10 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
         }).catch(err => {
             if (controller.signal.aborted) return;
             console.error('Failed to refresh groups:', err);
-            setError('Failed to load groups');
+            setError('groups.loadError');
         }).finally(() => {
             if (pending.current === controller) pending.current = null;
-            if (manual && !controller.signal.aborted) setIsLoading(false);
+            if (!controller.signal.aborted) setIsLoading(false);
         });
     }, [owner, requestMirrorRefresh, setGroups, setGameGroups, setIsLoading, setError]);
 
@@ -172,7 +174,8 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
             return created;
         } catch (err) {
             console.error('Failed to create group:', err);
-            setError('Failed to create group');
+            setError('groups.membershipError');
+            throw err;
         }
     };
 
@@ -191,12 +194,14 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
             setGroups((prev) => prev.map((g) => g.id === groupId ? {...g, ...normalized} : g));
         } catch (err) {
             console.error('Failed to update group:', err);
-            setError('Failed to update group');
+            setError('groups.membershipError');
             throw err;
         }
     };
 
     const removeGroup = async (groupId: string) => {
+        const previousGroups = groups;
+        const previousLinks = gameGroups;
         setGroups((prev) => prev.filter((g) => g.id !== groupId));
         setGameGroups((prev) => prev.filter((g) => g.group_id !== groupId));
 
@@ -206,68 +211,71 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
             await groupsApi.deleteGroup(groupId, session.user.id);
             requestMirrorRefresh();
         } catch (err) {
+            setGroups(previousGroups);
+            setGameGroups(previousLinks);
             console.error('Failed to delete group:', err);
-            setError('Failed to delete group');
+            setError('groups.membershipError');
+            throw err;
         }
     };
 
     async function resolveGameId(gameId: string): Promise<string> {
         const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         if (uuidRegex.test(gameId)) return gameId;
-
         if (!session?.user.id) return gameId;
 
-        const {data} = await supabase
+        const {data, error} = await supabase
             .from('games')
             .select('id')
             .eq('game_api_id', gameId)
             .eq('user_id', session.user.id)
-            .maybeSingle();
-
-        return data?.id ?? gameId;
+            .limit(2);
+        if (error) throw error;
+        if (data?.length === 1) return data[0].id;
+        if (data && data.length > 1) throw new Error('ambiguousGame');
+        throw new Error('gameNotFound');
     }
 
     const addGameToGroup = async (gameId: string, groupId: string) => {
         const resolvedId = await resolveGameId(gameId);
-
-        const exists = gameGroups.some(
-            (g) => g.game_id === resolvedId && g.group_id === groupId
-        );
+        const exists = gameGroups.some(g => g.game_id === resolvedId && g.group_id === groupId);
         if (exists) return;
 
-        setGameGroups((prev) => [
-            ...prev,
-            {
-                id: Date.now().toString(),
-                user_id: session?.user.id ?? "user1",
-                game_id: resolvedId,
-                group_id: groupId,
-                created_at: new Date().toISOString(),
-            }
-        ]);
-
+        const temporaryId = `pending-${localUuid()}`;
+        const optimistic = {
+            id: temporaryId,
+            user_id: session?.user.id ?? "user1",
+            game_id: resolvedId,
+            group_id: groupId,
+            created_at: new Date().toISOString(),
+        };
+        setGameGroups(prev => [...prev, optimistic]);
         if (!loggedIn || !session?.user.id) return;
 
         try {
-            await groupsApi.addGameToGroup({
+            const saved = await groupsApi.addGameToGroup({
                 user_id: session.user.id,
                 group_id: groupId,
                 game_id: resolvedId,
             });
+            setGameGroups(prev => {
+                const withoutTemporary = prev.filter(link => link.id !== temporaryId);
+                return withoutTemporary.some(link => link.game_id === resolvedId && link.group_id === groupId)
+                    ? withoutTemporary : [...withoutTemporary, saved];
+            });
             requestMirrorRefresh();
         } catch (err) {
+            setGameGroups(prev => prev.filter(link => link.id !== temporaryId));
             console.error('Failed to add game to group:', err);
-            setError('Failed to add game to group');
+            setError('groups.membershipError');
+            throw err;
         }
     };
 
     const removeGameFromGroup = async (gameId: string, groupId: string) => {
         const resolvedId = await resolveGameId(gameId);
-
-        setGameGroups((prev) =>
-            prev.filter((g) => !(g.game_id === resolvedId && g.group_id === groupId))
-        );
-
+        const removed = gameGroups.filter(g => g.game_id === resolvedId && g.group_id === groupId);
+        setGameGroups(prev => prev.filter(g => !(g.game_id === resolvedId && g.group_id === groupId)));
         if (!loggedIn || !session?.user.id) return;
 
         try {
@@ -278,8 +286,10 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
             });
             requestMirrorRefresh();
         } catch (err) {
+            setGameGroups(prev => [...prev, ...removed.filter(link => !prev.some(item => item.id === link.id))]);
             console.error('Failed to remove game from group:', err);
-            setError('Failed to remove game from group');
+            setError('groups.membershipError');
+            throw err;
         }
     };
 

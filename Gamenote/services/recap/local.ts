@@ -94,12 +94,10 @@ function stories(played: Entry[], year: number) {
     }
     for (const p of played) {
         const {game, started, finished, start, end, known, apiId, catalogId} = p;
-        const days = (Date.parse(end.slice(0, 10)) - Date.parse(start.slice(0, 10))) / 86400000;
-        if (finished && start && !started) add(p, "oldSave", days, days);
+        if (finished && start && !started) add(p, "oldSave");
         const score = game.metacriticScore;
         if (p.rating === 5 && score > 0 && score <= 75) add(p, "gem", -score, score);
-        if (started && finished && days >= 30) add(p, "journey", days, days);
-        if (started && finished && days === 0) add(p, "quick");
+        if (started && finished && start.slice(0, 10) === end.slice(0, 10)) add(p, "quick");
         const release = calendarTime(game.releaseDate).slice(0, 10);
         if (release && release <= (year - 10) + "-12-15") add(p, "oldest", -Date.parse(release), null, null, release);
         if (known) {
@@ -129,7 +127,7 @@ function stories(played: Entry[], year: number) {
     for (const {story} of candidates) {
         const firstOfKind = result.at(-1)?.kind !== story.kind;
         const alternative = !secondFound && result.length && differentStory(result[0], story)
-            && (firstOfKind || !["journey", "oldest", "hours"].includes(story.kind));
+            && (firstOfKind || !["oldest", "hours"].includes(story.kind));
         if (alternative) secondFound = true;
         if (firstOfKind || alternative) result.push(story);
     }
