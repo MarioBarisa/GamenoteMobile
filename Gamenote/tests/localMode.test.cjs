@@ -1153,7 +1153,7 @@ test("A referenced IGDB game can only be added after its details load successful
     assert.deepEqual(game.screenshot_urls, ["https://images.example/shot.jpg"]);
 });
 
-test("Cloud details keep Add with a valid fallback and tolerate malformed platforms", async () => {
+test("Cloud details keep Add with a valid fallback and tolerate malformed platforms", async context => {
     const mount = (type, props) => ({type, props});
     const hooks = [];
     let index = 0;
@@ -1201,8 +1201,9 @@ test("Cloud details keep Add with a valid fallback and tolerate malformed platfo
     const render = () => { index = 0; return Details(); };
     const button = (tree, label) => findElement(tree, node => node.type === "pressable"
         && findElement(node, child => child.props?.children === label));
+    context.mock.timers.enable({apis: ["setTimeout"]});
     render();
-    await new Promise(resolve => setImmediate(resolve));
+    context.mock.timers.tick(0);
     await new Promise(resolve => setImmediate(resolve));
     const add = button(render(), "addGame.title");
     assert.ok(add);
