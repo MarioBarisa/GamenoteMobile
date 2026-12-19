@@ -1,3 +1,4 @@
+import {useFormSave} from "@/hooks/useFormSave";
 import {useEffect, useState} from "react";
 import {AccessibilityInfo, ActivityIndicator, Keyboard, Pressable, Share, StyleSheet, Text, View} from "react-native";
 import {Stack, useRouter} from "expo-router";
@@ -45,7 +46,8 @@ export default function ShareProfileModal() {
     const [saved, setSaved] = useState<ShareSettings | null>(null);
     const [scope, setScope] = useState<ShareScope>("none");
     const [username, setUsername] = useState("");
-    const [saving, setSaving] = useState(false);
+    const guard = useFormSave(!!saved && scope !== saved.share_scope);
+    const saving = guard.saving;
     const [copiedUrl, setCopiedUrl] = useState("");
     const [error, setError] = useState("");
     const [loadFailed, setLoadFailed] = useState(false);
@@ -71,7 +73,7 @@ export default function ShareProfileModal() {
     const save = async () => {
         if (!session || !saved || saving || scope === saved.share_scope) return;
         Keyboard.dismiss();
-        setSaving(true);
+        if (!guard.begin()) return;
         setError("");
         setCopiedUrl("");
         try {
@@ -84,12 +86,17 @@ export default function ShareProfileModal() {
             setError(failure instanceof Error && failure.message.startsWith("libraryShare.")
                 ? failure.message : "libraryShare.saveError");
         } finally {
-            setSaving(false);
+            guard.unlock();
         }
     };
 
     const url = saving ? "" : publicProfileUrl(saved, scope);
     const copied = Boolean(url && copiedUrl === url);
+    useEffect(() => {
+        if (!copiedUrl) return;
+        const timer = setTimeout(() => setCopiedUrl(""), 1500);
+        return () => clearTimeout(timer);
+    }, [copiedUrl]);
     const copyLink = async () => {
         if (!url) return;
         try {

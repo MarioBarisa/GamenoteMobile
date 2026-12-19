@@ -1,14 +1,14 @@
+import {useFormSave} from "@/hooks/useFormSave";
+import {clearLibraryPreferences} from "@/hooks/useLibraryPreference";
 import {useTheme} from "@/context/theme";
 import {screenContent} from "@/constants/layout";
 import {Stack, useRouter} from "expo-router";
 import {Image} from "expo-image";
-import {Alert, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from "react-native";
+import {ActivityIndicator, Alert, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from "react-native";
 import {SymbolView} from "expo-symbols";
-import * as Haptics from "expo-haptics";
 import {useEffect, useRef, useState} from "react";
 import {useTranslation} from "react-i18next";
 import {useAuth} from "@/context/auth";
-import {useSettings} from "@/context/settings";
 import PasswordInput from "@/components/PasswordInput";
 import {ModalText} from "@/components/AccountModal";
 import {ACCOUNT_SECURED_COLOR} from "@/constants/theme";
@@ -17,17 +17,19 @@ export default function ManageAccountModal() {
     const {t: tr} = useTranslation();
     const {theme, themeColors: t} = useTheme();
     const router = useRouter();
-    const {vibrationsEnabled} = useSettings();
     const {user, username, avatarUrl, updateUsername, updatePassword, updateAvatar, deleteAccount, totpFactors} = useAuth();
 
-    const [newUsername, setNewUsername] = useState(username);
+    const [draftName, setNewUsername] = useState<string>();
+    const newUsername = draftName ?? username;
     const [newPassword, setNewPassword] = useState('');
     const [currentPassword, setCurrentPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
     const [avatarInputUrl, setAvatarInputUrl] = useState('');
-    const [isSaving, setIsSaving] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
+    const [nameError, setNameError] = useState(false);
     const [passwordError, setPasswordError] = useState("");
+    const guard = useFormSave(newUsername !== username || !!(avatarInputUrl || newPassword || currentPassword || confirmPassword), isDeleting);
+    const isSaving = guard.saving;
     const passwordAttempt = useRef(0);
     const activeTotp = totpFactors.length > 0;
 
@@ -66,39 +68,49 @@ export default function ManageAccountModal() {
     };
 
     const handleSave = async () => {
-        if (isSaving || isDeleting) return;
-        setIsSaving(true);
+        if (!newUsername.trim() && newUsername !== username) {
+            setNameError(true);
+            return;
+        }
+        if (!guard.begin()) return;
+        let partial = false;
+        function showSaveError() {
+            Alert.alert(tr("editGame.errorTitle"), tr(partial ? "ui.partialProfile" : "editGame.saveError"));
+        }
         setPasswordError("");
         const attempt = ++passwordAttempt.current;
-        const results: string[] = [];
         try {
+            if (newPassword || confirmPassword || currentPassword) {
+                if (newPassword !== confirmPassword || newPassword.length < 8) {
+                    setPasswordError("mfa.passwordRequirements");
+                    return;
+                }
+                if (!currentPassword) {
+                    setPasswordError("mfa.currentPassword");
+                    return;
+                }
+            }
             if (avatarInputUrl.trim()) {
                 const result = await updateAvatar(avatarInputUrl.trim());
-                if (result.success) {
-                    results.push(tr('profile.manageAccountAvatarSaved'));
-                    setAvatarInputUrl('');
-                }
+                if (!result.success) return showSaveError();
+                setAvatarInputUrl("");
+                partial = true;
             }
             if (newUsername.trim() && newUsername.trim() !== username) {
                 const result = await updateUsername(newUsername.trim());
-                if (result.success) results.push(tr('profile.manageAccountUsernameSaved'));
+                if (!result.success) return showSaveError();
+                partial = true;
             }
-
             if (passwordAttempt.current !== attempt) return;
-            if (newPassword || confirmPassword) {
-                if (newPassword !== confirmPassword || newPassword.length < 8) {
-                    setPasswordError("mfa.passwordRequirements");
-                } else if (await savePassword(attempt)) {
-                    results.push(tr('profile.manageAccountPasswordSaved'));
-                }
+            if (newPassword && !await savePassword(attempt)) {
+                if (partial) Alert.alert(tr("ui.partialProfile"));
+                return;
             }
+            guard.close();
+        } catch {
+            showSaveError();
         } finally {
-            if (passwordAttempt.current === attempt) setIsSaving(false);
-        }
-
-        if (passwordAttempt.current === attempt && results.length > 0) {
-            if (vibrationsEnabled) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-            Alert.alert('', results.join('\n'));
+            if (passwordAttempt.current === attempt) guard.unlock();
         }
     };
 
@@ -118,7 +130,8 @@ export default function ManageAccountModal() {
 
                         if (result.success) {
                             Alert.alert('', tr('profile.manageAccountDeleteSuccess'));
-                            router.back();
+                            if (user?.id) await clearLibraryPreferences(user.id);
+                            guard.close(false);
                         } else {
                             Alert.alert('', result.error || '');
                         }
@@ -168,7 +181,7 @@ export default function ManageAccountModal() {
                         },
                     ]}
                     keyboardType="url"
-                    value={avatarInputUrl}
+                    editable={!isSaving && !isDeleting} value={avatarInputUrl}
                     onChangeText={setAvatarInputUrl}
                     placeholder={tr('profile.manageAccountAvatarUrlPlaceholder')}
                     placeholderTextColor={t.secondaryText}
@@ -181,6 +194,7 @@ export default function ManageAccountModal() {
                 <Text style={[styles.sectionTitle, {color: t.text}]}>
                     {tr('profile.manageAccountUsernameLabel')}
                 </Text>
+                {nameError && <ModalText error>{tr("ui.badName")}</ModalText>}
                 <View style={styles.formGroup}>
                     <TextInput
                         style={[
@@ -190,8 +204,8 @@ export default function ManageAccountModal() {
                                 backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA',
                             },
                         ]}
-                        value={newUsername}
-                        onChangeText={setNewUsername}
+                        editable={!isSaving && !isDeleting} value={newUsername}
+                        onChangeText={value => {setNewUsername(value); setNameError(false);}}
                         placeholder={tr('profile.manageAccountUsernamePlaceholder')}
                         placeholderTextColor={t.secondaryText}
                         autoCapitalize="none"
@@ -293,9 +307,8 @@ export default function ManageAccountModal() {
                 onPress={handleSave}
                 disabled={isSaving || isDeleting}
             >
-                <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>
-                    {isSaving ? '...' : tr('common.saveChanges')}
-                </Text>
+                {isSaving ? <ActivityIndicator color="#fff"/> :
+                    <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('common.saveChanges')}</Text>}
             </Pressable>
 
             <View style={styles.section}>

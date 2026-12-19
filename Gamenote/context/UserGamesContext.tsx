@@ -56,32 +56,31 @@ function useLibrary() {
         else setDemoGames(PLACEHOLDER_GAMES);
     }, [isLocal, userId, refreshCloud]);
 
-    const addGame = useCallback(async (game: Game, groupIds?: string[], photos?: LocalPhotoChanges): Promise<void> => {
-        if (isLocal) {
-            await addLocalGame(game, groupIds, photos);
-            return;
-        }
-        if (!userId) return;
+    const addGame = useCallback(async (game: Game, groupIds?: string[], photos?: LocalPhotoChanges) => {
+        if (isLocal) return (await addLocalGame(game, groupIds, photos)).db_id;
+        let insertedId: string | undefined;
+        if (!userId) throw new Error("session");
 
         const row = gameToSupabaseRow({...game, user_id: userId});
         await writeGames(userId, games => [...games, game], async signal => {
             const {data, error} = await supabase.from('games').insert(row)
                 .select(USER_GAME_COLUMNS).abortSignal(signal).single();
             if (error) {
-                console.error('Failed to add game:', error);
                 throw error;
             }
             const inserted = supabaseRowToGame(data);
+            insertedId = inserted.db_id;
             return games => games.some(item => item.db_id === inserted.db_id)
                 ? games.map(item => item.db_id === inserted.db_id ? inserted : item)
                 : [...games, inserted];
         });
         requestMirrorRefresh();
+        return insertedId;
     }, [isLocal, userId, requestMirrorRefresh]);
 
     const updateGame = useCallback(async (gameId: string, updates: Partial<Game>, groupChanges?: {add: string[]; remove: string[]}, photos?: LocalPhotoChanges): Promise<void> => {
         if (isLocal) return updateLocalGame(gameId, updates, groupChanges, photos);
-        if (!userId) return;
+        if (!userId) throw new Error("session");
 
         const row = partialGameToSupabaseRow(updates);
         await writeGames(userId, games => games.map(game => game.db_id === gameId ? {...game, ...updates} : game), async signal => {
@@ -89,7 +88,6 @@ function useLibrary() {
                 .eq('user_id', userId).eq('id', gameId)
                 .select(USER_GAME_COLUMNS).abortSignal(signal);
             if (updateError) {
-                console.error('Failed to update game:', updateError);
                 throw updateError;
             }
             if (data?.length !== 1) throw new GameNotFoundError("Game not found");
@@ -110,9 +108,7 @@ function useLibrary() {
             const {data, error} = await supabase.from('games').delete()
                 .eq('user_id', userId).eq('id', gameId).select('id').abortSignal(signal);
             if (error || data?.length !== 1) {
-                const failure = error ?? new Error('Game not deleted');
-                console.error('Failed to delete game:', failure);
-                throw failure;
+                throw error ?? new Error('Game not deleted');
             }
             return games => games.filter(game => game.db_id !== gameId);
         });
@@ -121,7 +117,7 @@ function useLibrary() {
 
     let games = demoGames;
     if (isLocal) games = document?.games ?? EMPTY_GAMES;
-    else if (userId) games = snapshot?.error && !snapshot.hasLoaded ? PLACEHOLDER_GAMES : snapshot?.games ?? EMPTY_GAMES;
+    else if (userId) games = snapshot?.games ?? EMPTY_GAMES;
 
     const isLoading = isLocal ? !document && !storageError : Boolean(userId && (snapshot?.isLoading ?? true));
     const error = isLocal ? (storageError ? "screens.localMode.storageError" : null) : snapshot?.error ?? null;

@@ -64,7 +64,7 @@ async function requestToken({clientId, clientSecret}: Credentials): Promise<Toke
         headers: {"Content-Type": "application/x-www-form-urlencoded"},
         body: new URLSearchParams({client_id: clientId, client_secret: clientSecret, grant_type: "client_credentials"}).toString(),
     });
-    if (!response.ok) throw new Error("igdbCredentials");
+    if (!response.ok) throw new Error([400, 401, 403].includes(response.status) ? "igdbCredentials" : "igdbSearch");
     const {access_token, expires_in} = await response.json();
     if (typeof access_token !== "string" || typeof expires_in !== "number" || expires_in <= 0) throw new Error("igdbToken");
     return {value: access_token, expiresAt: Date.now() + expires_in * 1000};
@@ -121,6 +121,7 @@ async function postGames(body: string, signal?: AbortSignal, retry = true): Prom
         if ((await tokenRequest?.promise)?.value === token.value) tokenRequest = undefined;
         return postGames(body, signal, false);
     }
+    if (response.status === 401 || response.status === 403) throw new Error("igdbCredentials");
     if (!response.ok) throw new Error("igdbSearch");
     return response.json();
 }

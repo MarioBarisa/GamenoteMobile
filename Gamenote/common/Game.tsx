@@ -28,6 +28,8 @@ export interface Game {
   end_date?: string
   progress_value?: number
   progress_total?: number
+  progress_source?: string
+  progress_unit?: string
   progress_mode?: ProgressModeKey
 
 }

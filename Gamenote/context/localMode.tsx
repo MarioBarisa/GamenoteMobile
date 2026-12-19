@@ -20,16 +20,16 @@ function useLocalModeState(reopenDatabase: () => void) {
     const switchingToCloud = returnToCloudProfile && activeSource === "cloud" && phase === "starting";
     const [igdbConfigured, setIgdbConfigured] = useState<boolean | null>(null);
     const [mirrorBusy, setMirrorBusy] = useState(false);
-    const [mirrorError, setMirrorError] = useState(false);
+    const [failedMirror, setFailedMirror] = useState<string | null>(null);
     const mirrorUserId = cloudUserId ?? knownCloudUserId;
     const mirrorEnabled = Boolean(mirrorUserId && document?.mirrors?.[mirrorUserId]?.enabled);
-    const current = useRef({cloudUserId, knownCloudUserId, localModeEnabled, mirrorEnabled});
+    const current = useRef({cloudUserId, knownCloudUserId, localModeEnabled, mirrorEnabled, username});
     const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const syncing = useRef<Promise<void> | null>(null);
 
     useLayoutEffect(() => {
-        current.current = {cloudUserId, knownCloudUserId, localModeEnabled, mirrorEnabled};
-    }, [cloudUserId, knownCloudUserId, localModeEnabled, mirrorEnabled]);
+        current.current = {cloudUserId, knownCloudUserId, localModeEnabled, mirrorEnabled, username};
+    }, [cloudUserId, knownCloudUserId, localModeEnabled, mirrorEnabled, username]);
 
     const initializeStorage = useCallback((db: SQLiteDatabase) => initializeLocalData(db, !current.current.localModeEnabled), []);
 
@@ -47,22 +47,38 @@ function useLocalModeState(reopenDatabase: () => void) {
         return () => { active = false; };
     }, [localModeEnabled]);
 
-    const runMirror = useCallback(async (initialProfile?: {name: string}) => {
-        const userId = current.current.cloudUserId;
-        if (!userId || !isCloudSourceAvailable() || !current.current.localModeEnabled || (!initialProfile && !current.current.mirrorEnabled)) return;
-        const isCurrent = () => current.current.localModeEnabled && (isCloudSourceAvailable()
-            ? current.current.cloudUserId === userId : current.current.knownCloudUserId === userId);
-        await syncLocalMirror(userId, isCurrent, initialProfile);
-    }, []);
-
-    const flushMirror = useCallback(() => {
+    const flushMirror = useCallback((action: "auto" | "manual" | "enable" | "disable" = "auto") => {
+        const {cloudUserId: userId, localModeEnabled, mirrorEnabled} = current.current;
+        if (!userId || !isCloudSourceAvailable() || !localModeEnabled) return;
+        if (action !== "enable" && !mirrorEnabled) return;
+        if (action !== "auto" && syncing.current) return;
         clearTimeout(timer.current);
         timer.current = undefined;
-        const work = syncing.current ? syncing.current.then(() => runMirror()) : runMirror();
-        const job = work.then(() => setMirrorError(false), () => setMirrorError(true));
+        const revision = getLocalState().resetRevision;
+        const isCurrent = () => current.current.localModeEnabled && getLocalState().resetRevision === revision &&
+            (isCloudSourceAvailable() ? current.current.cloudUserId === userId : current.current.knownCloudUserId === userId);
+        const run = async () => {
+            if (!isCurrent() || !isCloudSourceAvailable()) return;
+            if (action === "disable") return disableLocalMirror(userId);
+            const profile = action === "enable" ? {name: typeof current.current.username === "string" ? current.current.username : ""} : undefined;
+            await syncLocalMirror(userId, isCurrent, profile, action === "manual");
+        };
+        setMirrorBusy(true);
+        setFailedMirror(null);
+        const work = syncing.current ? syncing.current.then(run) : run();
+        const job = work.then(() => {
+            if (isCurrent()) setFailedMirror(null);
+        }, () => {
+            if (isCurrent()) setFailedMirror(userId);
+        });
         syncing.current = job;
-        void job.finally(() => { if (syncing.current === job) syncing.current = null; });
-    }, [runMirror]);
+        return job.finally(() => {
+            if (syncing.current === job) {
+                syncing.current = null;
+                setMirrorBusy(false);
+            }
+        });
+    }, []);
 
     const requestMirrorRefresh = useCallback(() => {
         if (!current.current.mirrorEnabled || !current.current.cloudUserId || !current.current.localModeEnabled) return;
@@ -79,26 +95,12 @@ function useLocalModeState(reopenDatabase: () => void) {
         return () => { listener.remove(); clearTimeout(timer.current); timer.current = undefined; };
     }, [cloudUserId, localModeEnabled, mirrorEnabled, requestMirrorRefresh]);
 
-    const setMirrorEnabled = useCallback(async (enabled: boolean) => {
-        const userId = current.current.cloudUserId;
-        if (!userId) return;
-        setMirrorBusy(true);
-        setMirrorError(false);
-        try {
-            if (enabled) await runMirror({
-                name: typeof username === "string" ? username : "",
-            });
-            else await disableLocalMirror(userId);
-        } catch {
-            setMirrorError(true);
-        } finally {
-            setMirrorBusy(false);
-        }
-    }, [runMirror, username]);
+    const setMirrorEnabled = useCallback((enabled: boolean) => flushMirror(enabled ? "enable" : "disable"), [flushMirror]);
+    const syncNow = useCallback(() => flushMirror("manual"), [flushMirror]);
 
-    const eraseLocalProfile = useCallback(async () => {
-        await deleteLocalProfile();
-        setMirrorError(false);
+    const eraseLocalProfile = useCallback(async (clearPreferences: () => Promise<void>) => {
+        await deleteLocalProfile(clearPreferences);
+        setFailedMirror(null);
     }, []);
 
     function retryStorage() {
@@ -139,7 +141,9 @@ function useLocalModeState(reopenDatabase: () => void) {
     return {
         localModeEnabled, activeSource: switchingToCloud ? "local" as const : activeSource, switchingToCloud, changingSource,
         openLocalLibrary, switchSource, returnToCloudProfile, setReturnToCloudProfile, document, avatar, storageSize: size, storageError: error,
-        initializeStorage, storageIssue: issue, retryStorage, legacyRemaining, eraseLocalProfile, resetRevision, mirrorEnabled, mirrorBusy, mirrorError, knownCloudUserId, canChangeMirror: Boolean(cloudUserId),
+        initializeStorage, storageIssue: issue, retryStorage, legacyRemaining, eraseLocalProfile, resetRevision, mirrorEnabled, mirrorBusy,
+        mirrorError: !!mirrorUserId && failedMirror === mirrorUserId, knownCloudUserId: mirrorUserId, canChangeMirror: Boolean(cloudUserId),
+        lastSync: mirrorUserId ? document?.mirrors?.[mirrorUserId]?.lastSync : undefined, syncNow,
         setMirrorEnabled, requestMirrorRefresh, igdbConfigured, refreshIgdbStatus,
     };
 }

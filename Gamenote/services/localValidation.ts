@@ -51,7 +51,7 @@ export function validateLocalDocument(doc: LocalDocument) {
         check(typeof game.title === "string" && (typeof game.game_id === "string" || Number.isFinite(game.game_id)));
         check(game.status == null || GAME_STATUSES.includes(game.status));
         for (const field of [game.legacy_status, game.platform, game.genre, game.notes, game.publisher, game.about, game.webPage,
-            game.created_at, game.catalog_id, game.image_url, game.background_image, game.progress_mode, game.start_date, game.end_date, game.releaseDate, game.esrbRating]) {
+            game.created_at, game.catalog_id, game.image_url, game.background_image, game.progress_mode, game.progress_unit, game.progress_source, game.start_date, game.end_date, game.releaseDate, game.esrbRating]) {
             check(field == null || typeof field === "string");
         }
         for (const field of [game.rating, game.metacriticScore, game.play_time, game.progress_value, game.progress_total]) {
@@ -81,6 +81,10 @@ export function validateLocalDocument(doc: LocalDocument) {
         check(isRecord(doc.mirrors));
         for (const mirror of Object.values(doc.mirrors)) {
             check(typeof mirror.enabled === "boolean");
+            if (mirror.lastSync !== undefined) {
+                const {at, manual} = mirror.lastSync;
+                check(Number.isSafeInteger(at) && at > 0 && at <= 8640000000000000 && typeof manual === "boolean");
+            }
             for (const entries of [mirror.games, mirror.groups, mirror.links]) {
                 check(isRecord(entries));
                 for (const entry of Object.values(entries)) check(typeof entry.id === "string" && typeof entry.version === "string");

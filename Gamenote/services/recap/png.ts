@@ -2,7 +2,7 @@ import {Directory, File, Paths} from "expo-file-system";
 import {ImageManipulator, SaveFormat, type ImageManipulatorContext, type ImageRef} from "expo-image-manipulator";
 import {PixelRatio} from "react-native";
 import type Svg from "react-native-svg";
-import {httpUrl, localUuid, readLocalPoster} from "@/services/localData";
+import {httpUrl, localImageUrl, localUuid, readLocalPoster} from "@/services/localData";
 import {removeCachedPhoto} from "@/services/localPhotos";
 
 export const cardSize = Math.round(1440 / PixelRatio.get());
@@ -30,16 +30,24 @@ async function cropImage(image: ImageRef, avatar: boolean) {
     }).resize({width, height}));
 }
 
-export async function cardImage(slot: "poster" | "avatar", source: string | Uint8Array, local: boolean, signal: AbortSignal) {
+export async function cardImage(slot: "poster" | "avatar", source: string | Uint8Array, local: boolean, signal: AbortSignal, fallbackUrl?: string | null) {
     const file = new File(Paths.cache, localUuid() + ".jpg");
     const avatar = slot === "avatar";
     let image: ImageRef | undefined;
     let cropped: ImageRef | undefined;
     try {
-        if (local) {
-            const bytes = typeof source === "string" ? await readLocalPoster(source, signal) : source;
-            if (!bytes) return;
-            await file.write(bytes);
+        signal.throwIfAborted();
+        if (local && typeof source === "string") {
+            const bytes = await readLocalPoster(source, signal);
+            signal.throwIfAborted();
+            if (bytes) await file.write(bytes);
+            else {
+                const url = !avatar && fallbackUrl && localImageUrl(fallbackUrl);
+                if (!url) return;
+                await File.downloadFileAsync(url, file, {signal});
+            }
+        } else if (local) {
+            await file.write(source);
         } else {
             const url = typeof source === "string" && httpUrl(source);
             if (!url) return;

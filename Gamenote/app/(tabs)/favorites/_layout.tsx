@@ -1,10 +1,11 @@
 import { Stack } from "expo-router";
-import {useNavigationTheme} from "@/constants/navigationTheme";
+import {useGameDetailsOptions, useNavigationTheme} from "@/constants/navigationTheme";
 import {useTranslation} from "react-i18next";
 
 
 export default function FavoritesLayout() {
     const navTheme = useNavigationTheme();
+    const gameOptions = useGameDetailsOptions();
     const {t} = useTranslation();
   return (
     <Stack screenOptions={navTheme}>
@@ -14,7 +15,7 @@ export default function FavoritesLayout() {
           title: t("screens.favoritesTitle"),
         }}
       />
-        <Stack.Screen name="details" />
+        <Stack.Screen name="details" options={gameOptions} />
     </Stack>
   );
 }

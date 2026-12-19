@@ -9,25 +9,23 @@ export async function searchGames(query: string, page = 1, signal?: AbortSignal)
     `${BASE_URL}/games?key=${RAWG_API_KEY}&search=${encodeURIComponent(query.trim())}&page=${page}&page_size=20`, {signal}
   )
   if (!response.ok) throw new Error("catalogSearch")
-  return response.json()
+  const data = await response.json()
+  if (!Array.isArray(data?.results)) throw new Error("catalogSearch")
+  return data
 }
 
-export async function getGameDetails(id: string, signal?: AbortSignal) {
+export async function getGameDetails(id: string, signal?: AbortSignal, reportFailure = false) {
   try {
     const response = await fetch(
       `${BASE_URL}/games/${id}?key=${RAWG_API_KEY}`, {signal}
     )
 
-    if (!response.ok) {
-      console.error('Greška pri dohvaćanju detalja igre')
-      return null
-    }
-
-    return await response.json()
-  } catch (err) {
-    if (!signal?.aborted) console.error(err)
-    return null
+    if (response.ok) return await response.json()
+  } catch (error) {
+    if (reportFailure) throw error
   }
+  if (reportFailure) throw new Error("catalogDetails")
+  return null
 }
 
 export async function getGameScreenshots(id: string, signal?: AbortSignal) {
@@ -37,14 +35,12 @@ export async function getGameScreenshots(id: string, signal?: AbortSignal) {
     )
 
     if (!response.ok) {
-      console.error('Greška pri dohvaćanju slika igre')
       return []
     }
 
     const data = await response.json()
     return data.results
-  } catch (err) {
-    if (!signal?.aborted) console.error(err)
+  } catch {
     return []
   }
 }
@@ -75,14 +71,12 @@ export async function getGameAchievements(id: string) {
       achievementCount = gameDetails.parent_achievements.length
     }
 
-    console.log(`Game: ${gameDetails.name}, Achievements count: ${achievementCount}`)
 
     return {
       count: achievementCount,
       results: gameDetails.parent_achievements || []
     }
-  } catch (err) {
-    console.error('Error fetching achievements:', err)
+  } catch {
     return { count: 0, results: [] }
   }
 }
@@ -101,14 +95,12 @@ export async function getPopularGames() {
     )
 
     if (!response.ok) {
-      console.error('Greška pri dohvaćanju popularnih igara')
       return []
     }
 
     const data = await response.json()
     return data.results
-  } catch (err) {
-    console.error(err)
+  } catch {
     return []
   }
 }
@@ -120,14 +112,12 @@ export async function getRecentGames() {
     )
 
     if (!response.ok) {
-      console.error('Greška pri dohvaćanju nedavnih igara')
       return []
     }
 
     const data = await response.json()
     return data.results
-  } catch (err) {
-    console.error(err)
+  } catch {
     return []
   }
 }
@@ -144,14 +134,12 @@ export async function getThisYearGames() {
     )
 
     if (!response.ok) {
-      console.error('Greška pri dohvaćanju igara ove godine')
       return []
     }
 
     const data = await response.json()
     return data.results
-  } catch (err) {
-    console.error(err)
+  } catch {
     return []
   }
 }
@@ -161,13 +149,11 @@ export async function getGameSeries(gameId: string, signal?: AbortSignal) {
     const response = await fetch(`${BASE_URL}/games/${gameId}/game-series?key=${RAWG_API_KEY}`, {signal})
 
     if (!response.ok) {
-      console.error('Greška pri dohvaćanju serijala igara')
       return { results: [] }
     }
 
     return await response.json()
-  } catch (err) {
-    if (!signal?.aborted) console.error('Game series API error:', err)
+  } catch {
     return { results: [] }
   }
 }

@@ -43,10 +43,11 @@ export function localISODate(date = new Date()) {
     return `${date.getFullYear()}-${month}-${day}`;
 }
 
-export function gameDate(iso?: string) {
-    if (!iso) return new Date();
+export function gameDate(iso?: string | null) {
+    if (!iso?.trim()) return undefined;
     // Zanemari vrijeme iz cloud zapisa
-    return new Date(`${iso.slice(0, 10)}T00:00:00`);
+    const date = new Date(`${iso.slice(0, 10)}T12:00:00`);
+    return localISODate(date) === iso.slice(0, 10) ? date : undefined;
 }
 
 export const endDateForStatus = (status: string, current?: string) =>
@@ -57,11 +58,34 @@ function isWaiting(status?: string) {
 }
 
 export function startDateForStatus(previous: GameStatus | undefined, next: string, current?: string) {
-    if (isWaiting(next)) return undefined;
+    if (current) return current;
     if (isWaiting(previous) && next === 'playing') return localISODate();
     return current;
 }
 
 export function endsBeforeStart(start?: string, end?: string) {
     return !!start && !!end && end.slice(0, 10) < start.slice(0, 10);
+}
+
+type Timeline = {status?: GameStatus; start_date?: string; end_date?: string};
+export type DateOrigin = {automaticStart?: boolean; manualStart?: boolean; manualEnd?: boolean};
+
+export function statusChange(game: Timeline, status: GameStatus, origin: DateOrigin = {}, adding = false) {
+    if (game.status === status) return {changes: {}, origin};
+    const changes: Timeline = {status};
+    const next = {...origin};
+    if (isWaiting(status) && origin.automaticStart) {
+        changes.start_date = undefined;
+        next.automaticStart = false;
+    } else if (!game.start_date && !origin.manualStart) {
+        const start = adding && !game.status && !isWaiting(status)
+            ? localISODate() : startDateForStatus(game.status, status);
+        if (start) {
+            changes.start_date = start;
+            next.automaticStart = true;
+        }
+    }
+    const end = endDateForStatus(status, game.end_date);
+    if (!origin.manualEnd && !game.end_date && end) changes.end_date = end;
+    return {changes, origin: next};
 }

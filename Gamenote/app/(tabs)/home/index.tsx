@@ -1,13 +1,14 @@
+import GameContextMenu, {type MenuAnchor} from "@/components/GameContextMenu";
 import {RecapEntry} from "@/components/recap/Entry";
 import {useLocalPoster} from "@/hooks/useLocalScreenshots";
 import {useGamePresentation} from "@/context/localMode";
 import {Image} from "expo-image";
 import {useVerticalBarEdgeIOS} from "expo-status-bar";
-import {Platform, Pressable, RefreshControl, StyleSheet, Text, View, useWindowDimensions} from "react-native";
+import {type ViewInstance, Alert, Platform, Pressable, RefreshControl, StyleSheet, Text, View, useWindowDimensions} from "react-native";
 import {useTheme} from "@/context/theme";
 import GameLibraryList from "@/components/GameLibraryList";
 import {useSettings} from "@/context/settings";
-import {useCallback, useMemo, useState} from "react";
+import {useCallback, useRef, useMemo, useState} from "react";
 import {useUserGames} from "@/hooks/useUserGames";
 import * as Haptics from "expo-haptics";
 import {SymbolView} from "expo-symbols";
@@ -21,7 +22,7 @@ const ADAPTIVE_CARD_PADDING = 12;
 
 // noinspection JSUnusedGlobalSymbols
 export default function HomeIndex() {
-    const {t: tr} = useTranslation();
+    const {t: tr, i18n} = useTranslation();
     const {themeColors: t} = useTheme();
     const {width, height} = useWindowDimensions();
     const verticalBarEdge = useVerticalBarEdgeIOS();
@@ -29,7 +30,7 @@ export default function HomeIndex() {
     const adaptivePoster = Platform.OS === "ios" && (Platform.isPad || hasVerticalBar || Math.min(width, height) >= 600);
     const {isLocal, imageUrl} = useGamePresentation();
     const {compactCards} = useSettings();
-    const {games, deleteGame, refresh, isLoading} = useUserGames();
+    const {games, deleteGame, refresh, isLoading, error} = useUserGames();
     const [refreshing, setRefreshing] = useState(false);
     const [poster, setPoster] = useState<{uri: string; aspectRatio: number} | null>(null);
     const [cardWidth, setCardWidth] = useState(ADAPTIVE_CARD_WIDTH);
@@ -48,7 +49,11 @@ export default function HomeIndex() {
     // Duhovi samo na prvom učitavanju
     const showGhost = isLoading && games.length === 0;
 
-    const {playtime, finishedGames, gameNumber, jumpBackGame, playingGames} = useMemo(() => {
+    const posterRef = useRef<ViewInstance>(null);
+    const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
+    const [menu, setMenu] = useState(false);
+    const library = (destination: string) => router.navigate({pathname: "/favorites", params: {destination, visit: String(Date.now())}});
+    const {playtime, finishedGames, gameNumber, jumpBackGames, playingGames} = useMemo(() => {
         let playtime = 0;
         let finishedGames = 0;
         const playingGames = [];
@@ -62,9 +67,9 @@ export default function HomeIndex() {
         }
 
         const gameNumber = games.length;
-        const jumpBackGame = jumpBackGames.length ? jumpBackGames[gameNumber % jumpBackGames.length] : null;
-        return {playtime, finishedGames, gameNumber, jumpBackGame, playingGames};
+        return {playtime, finishedGames, gameNumber, jumpBackGames, playingGames};
     }, [games]);
+    const jumpBackGame = jumpBackGames.length ? jumpBackGames[gameNumber % jumpBackGames.length] : null;
     const posterUri = useLocalPoster(isLocal ? jumpBackGame : null) ?? imageUrl(jumpBackGame?.image_url);
     const posterAspectRatio = poster && poster.uri === posterUri ? poster.aspectRatio : 3 / 4;
     const posterWidth = Math.min(Math.max(0, cardWidth - ADAPTIVE_CARD_PADDING * 2),
@@ -111,7 +116,7 @@ export default function HomeIndex() {
                         borderRadius: 12,
                     }}
                 >
-                    <View style={{flex: 1, alignItems: "center"}}>
+                    <Pressable accessibilityRole="button" onPress={() => library("all")} style={{minHeight: 44, flex: 1, alignItems: "center"}}>
                         <Text style={[styles.name, {color: t.text}]}>{tr("home.totalGames")}</Text>
                         <Text
                             style={{
@@ -123,8 +128,8 @@ export default function HomeIndex() {
                         >
                             {gameNumber}
                         </Text>
-                    </View>
-                    <View style={{flex: 1, alignItems: "center"}}>
+                    </Pressable>
+                    <Pressable accessibilityRole="button" onPress={() => library("playtime")} style={{minHeight: 44, flex: 1, alignItems: "center"}}>
                         <Text style={[styles.name, {color: t.text}]}>{tr("home.playtime")}</Text>
                         <Text
                             style={{
@@ -134,10 +139,10 @@ export default function HomeIndex() {
                                 fontWeight: "bold",
                             }}
                         >
-                            {playtime}
+                            {playtime.toLocaleString(i18n.language)} h
                         </Text>
-                    </View>
-                    <View style={{flex: 1, alignItems: "center"}}>
+                    </Pressable>
+                    <Pressable accessibilityRole="button" onPress={() => library("completed")} style={{minHeight: 44, flex: 1, alignItems: "center"}}>
                         <Text style={[styles.name, {color: t.text}]}>{tr("home.completedGames")}</Text>
                         <Text
                             style={{
@@ -149,17 +154,35 @@ export default function HomeIndex() {
                         >
                             {finishedGames}
                         </Text>
-                    </View>
+                    </Pressable>
                 </View>
+                {!showGhost && !playingGames.length && (!games.length || jumpBackGames.some(g => g.status === "backlog")) &&
+                    <Pressable accessibilityRole="button" style={{alignItems: "center", padding: 14}} onPress={() => {
+                        if (games.length) library("backlog");
+                        else if (error) void onRefresh();
+                        else router.push(isLocal ? "/(modals)/addGameModal" : {pathname: "/search", params: {catalog: "yes"}});
+                    }}>
+                        <Text style={{color: t.accent}}>{tr(games.length ? "ui.backlog" : error ? "ui.retry" : isLocal ? "ui.localEmpty" : "ui.empty")}</Text>
+                    </Pressable>}
             </>}
-            ListFooterComponent={
+            ListFooterComponent={!games.length ? undefined :
                 jumpBackGame ? (
                     <View style={[styles.jumpBack, adaptivePoster && styles.adaptiveJumpBack,
                         adaptivePoster && posterUri ? styles.adaptiveJumpBackWithPoster : null, {backgroundColor: t.backgroundModal}]}
                           onLayout={adaptivePoster && posterUri ? event => setCardWidth(event.nativeEvent.layout.width) : undefined}>
                         <Text style={[styles.title, {color: "#F43098"}]}>Jump back in!</Text>
-
-                        <Pressable onPress={openDetails}>
+                        {anchor && <GameContextMenu anchor={anchor} visible={menu} imageUri={posterUri}
+                            onClose={() => setMenu(false)} onDismiss={() => setAnchor(null)} onEdit={handlePress}
+                            onDelete={() => Alert.alert(tr("gameCard.deleteTitle"), tr("gameCard.deleteMessage", {title: jumpBackGame.title}), [
+                                {text: tr("common.cancel"), style: "cancel"},
+                                {text: tr("common.delete"), style: "destructive", onPress: () => void deleteGame(jumpBackGame.db_id ?? jumpBackGame.game_id)
+                                    .catch(() => Alert.alert(tr("gameCard.deleteErrorMessage")))},
+                            ])}/>}
+                        <Pressable onPress={openDetails} onLongPress={e => {
+                            const {pageX, pageY} = e.nativeEvent;
+                            setAnchor({x: pageX - 70, y: pageY - 80, width: 140, height: 160});
+                            setMenu(true);
+                        }}>
                             <Text style={[styles.gameTitle, {color: t.text}]}>
                                 {jumpBackGame.title}
                             </Text>
@@ -187,6 +210,10 @@ export default function HomeIndex() {
                         </View>
 
                         {posterUri ? (
+                            <Pressable onPress={openDetails} ref={posterRef} onLongPress={() => posterRef.current?.measureInWindow((x, y, width, height) => {
+                                setAnchor({x, y, width, height});
+                                setMenu(true);
+                            })}>
                             <Image
                                 source={{uri: posterUri}}
                                 style={[styles.image, posterStyle]}
@@ -200,6 +227,7 @@ export default function HomeIndex() {
                                 transition={{duration: 200, effect: "cross-dissolve"}}
 
                             />
+                            </Pressable>
                         ) : null}
 
                         <Pressable

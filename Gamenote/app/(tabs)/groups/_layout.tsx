@@ -1,5 +1,5 @@
 import {router, Stack} from "expo-router";
-import {useNavigationTheme} from "@/constants/navigationTheme";
+import {useGameDetailsOptions, useNavigationTheme} from "@/constants/navigationTheme";
 import {Pressable} from "react-native";
 import {SymbolView} from "expo-symbols";
 import {useTheme} from "@/context/theme";
@@ -9,6 +9,7 @@ import {useTranslation} from "react-i18next";
 // noinspection JSUnusedGlobalSymbols
 export default function GroupsLayout() {
     const navTheme = useNavigationTheme();
+    const gameOptions = useGameDetailsOptions();
      const {theme} = useTheme();
      const t = colors[theme];
      const {t: tr} = useTranslation();
@@ -36,7 +37,7 @@ export default function GroupsLayout() {
             />
             <Stack.Screen
                 name="details"
-                options={{}}
+                options={gameOptions}
             />
         </Stack>
     );

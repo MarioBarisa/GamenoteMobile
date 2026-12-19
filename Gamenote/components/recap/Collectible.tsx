@@ -16,7 +16,7 @@ type Props = {
     avatar?: Uint8Array | string | null; local: boolean;
 };
 
-function useImage(slot: "poster" | "avatar", source: Props["avatar"], local: boolean) {
+function useImage(slot: "poster" | "avatar", source: Props["avatar"], local: boolean, fallbackUrl?: string | null) {
     const [image, setImage] = useState<string>();
     const [ready, setReady] = useState(!source);
     useEffect(() => {
@@ -30,12 +30,12 @@ function useImage(slot: "poster" | "avatar", source: Props["avatar"], local: boo
             setReady(true);
         }
         const timeout = setTimeout(fallback, slot === "avatar" ? 5000 : 4500);
-        void cardImage(slot, source, local, signal).then(uri => {
+        void cardImage(slot, source, local, signal, fallbackUrl).then(uri => {
             if (!uri) fallback();
             else if (!signal.aborted) setImage(uri);
         }).catch(fallback);
         return () => { controller.abort(); clearTimeout(timeout); };
-    }, [slot, source, local, ready]);
+    }, [slot, source, local, ready, fallbackUrl]);
     return {image, ready, loaded: () => setReady(true)};
 }
 
@@ -49,7 +49,7 @@ export function Collectible({review, colors, account, reduced, avatar, local}: P
     const svg = useRef<Svg>(null);
     const game = highlight(review)?.game;
     const profile = useImage("avatar", avatar, local);
-    const cover = useImage("poster", review.preview ? null : local ? game?.id : game?.image, local);
+    const cover = useImage("poster", review.preview ? null : local ? game?.id : game?.image, local, game?.image);
     const ready = profile.ready && cover.ready && width > 0;
     useEffect(() => {
         if (!ready) return;

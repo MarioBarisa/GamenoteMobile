@@ -19,3 +19,13 @@ export function useNavigationTheme() {
     };
 
 }
+
+export function useGameDetailsOptions() {
+    const {theme, themeColors} = useTheme();
+    return {
+        headerLargeTitleEnabled: false,
+        headerTitle: "",
+        headerUserInterfaceStyle: theme,
+        headerTintColor: themeColors.text,
+    };
+}

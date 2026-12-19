@@ -1,4 +1,4 @@
-import {useState} from "react";
+import {useRef, useState} from "react";
 import {ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, View} from "react-native";
 import {useTranslation} from "react-i18next";
 import {useAuth} from "@/context/auth";
@@ -24,8 +24,10 @@ export default function MfaSignInModal() {
     const factor = totpFactors.find(item => item.id === selectedFactor) ?? totpFactors[0];
     const canRecover = /^[0-9a-f]{32}$/i.test(code.replace(/[\s-]/g, ""));
 
+    const checking = useRef(false);
     const submit = async () => {
-        if (busy) return;
+        if (busy || checking.current) return;
+        checking.current = true;
         Keyboard.dismiss();
         setError("");
         setBusy(true);
@@ -42,6 +44,7 @@ export default function MfaSignInModal() {
             const wrongRecovery = useRecovery && failure instanceof Error && failure.message === "code";
             setError(wrongRecovery || isInvalidTotp(failure) ? "mfa.invalidCode" : "mfa.unavailable");
         } finally {
+            checking.current = false;
             setCode("");
             setBusy(false);
         }
@@ -104,7 +107,8 @@ export default function MfaSignInModal() {
                     <ModalInput accessibilityLabel={t("mfa.recoveryCode")} placeholder={t("mfa.recoveryCode")}
                                 value={code} onChangeText={setCode} textContentType="none" autoComplete="off" autoCapitalize="none"
                                 autoCorrect={false} spellCheck={false} editable={!busy}/>
-                ) : <TotpCodeInput {...fieldProps} autoFocus value={code} onChange={setCode} disabled={busy}/>}
+                ) : <TotpCodeInput {...fieldProps} autoFocus value={code} invalid={error === "mfa.invalidCode"}
+                    onChange={value => {setError(""); setCode(value);}} disabled={busy}/>}
                 <ModalButton label={t(retryRecovery ? "mfa.retry" : "mfa.verify")}
                              onPress={submit} busy={busy}
                              disabled={useRecovery ? !canRecover && !retryRecovery : code.length !== 6}/>

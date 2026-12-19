@@ -1,3 +1,5 @@
+import {useFormSave} from "@/hooks/useFormSave";
+import {clearLibraryPreferences} from "@/hooks/useLibraryPreference";
 import {usePhotoPicker} from "@/hooks/usePhotoPicker";
 import {useLocalAvatar} from "@/hooks/useLocalScreenshots";
 import type {Photo} from "@/services/localDatabase";
@@ -16,7 +18,7 @@ import {accessibilityLabel, labelsHidden} from "@expo/ui/swift-ui/modifiers";
 import {exportBackup, importBackup} from "@/services/localBackup";
 import {useLocalMode} from "@/context/localMode";
 import {useTheme} from "@/context/theme";
-import {addLocalTracker, removeLocalTracker, setLocalTrackerColor, deleteLegacyFile, LOCAL_PLATFORMS, localImageUrl, setLocalPlatforms, setLocalProfile,
+import {checkLocalDatabase, addLocalTracker, removeLocalTracker, setLocalTrackerColor, deleteLegacyFile, LOCAL_PLATFORMS, localImageUrl, setLocalPlatforms, setLocalProfile,
     type LocalProfile} from "@/services/localData";
 
 const DEFAULT_COLOR = "#3784E9";
@@ -42,6 +44,29 @@ function Description({children}: {children: ReactNode}) {
     return <Text style={{color: c.secondaryText, fontSize: 13}}>{children}</Text>;
 }
 
+function DatabaseStatus() {
+    const {t} = useTranslation();
+    const {themeColors: c} = useTheme();
+    const [healthy, setHealthy] = useState<boolean | null>(null);
+    useEffect(() => {
+        let active = true;
+        checkLocalDatabase().catch(() => false).then(ok => {
+            if (active) setHealthy(ok);
+        });
+        return () => { active = false; };
+    }, []);
+    const label = healthy === null ? "databaseChecking" : healthy ? "databaseOk" : "databaseFailed";
+    return <View style={styles.row} accessible>
+        <Text style={[styles.label, {color: c.text}]}>{t("screens.localMode.database")}</Text>
+        {healthy === null ? <ActivityIndicator size="small"/> :
+            <SymbolView name={healthy ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"}
+                        size={18} tintColor={healthy ? "#34C759" : c.destructive}/>}
+        <Text style={{color: healthy === false ? c.destructive : c.secondaryText, flexShrink: 1}}>
+            {t("screens.localMode." + label)}
+        </Text>
+    </View>;
+}
+
 function ProfileFields({profile}: {profile: LocalProfile}) {
     const {t} = useTranslation();
     const [name, setName] = useState(profile.name);
@@ -52,7 +77,8 @@ function ProfileFields({profile}: {profile: LocalProfile}) {
     const [photo, setPhoto] = useState<Photo | null>();
     const [picking, setPicking] = useState(false);
     const [error, setError] = useState<string>();
-    const [saving, setSaving] = useState(false);
+    const guard = useFormSave(name.trim() !== profile.name || photo !== undefined, picking);
+    const saving = guard.saving;
     const preview = photo === undefined ? savedPhoto ?? localImageUrl(profile.profileUrl) : photo?.uri;
 
     async function chooseAvatar() {
@@ -69,15 +95,14 @@ function ProfileFields({profile}: {profile: LocalProfile}) {
     }
 
     async function save() {
-        setSaving(true);
+        if (!guard.begin()) return;
         setError(undefined);
         try {
             await setLocalProfile({...profile, name}, photo ? await photo.bytes() : photo);
-            setPhoto(undefined);
+            guard.close();
         } catch {
             setError("screens.localMode.storageError");
-        } finally {
-            setSaving(false);
+            guard.unlock();
         }
     }
 
@@ -90,7 +115,7 @@ function ProfileFields({profile}: {profile: LocalProfile}) {
                 {t(preview ? "screens.localMode.changeAvatar" : "screens.localMode.chooseAvatar")}
             </Text>
         </Pressable>
-        {preview && <Pressable accessibilityRole="button" disabled={picking || saving} onPress={() => setPhoto(null)}
+        {preview && <Pressable accessibilityRole="button" disabled={picking || saving} onPress={() => setPhoto(savedPhoto || profile.profileUrl ? null : undefined)}
                                style={styles.pickAvatar}>
             <Text style={{color: colors.destructive}}>{t("screens.localMode.removeAvatar")}</Text>
         </Pressable>}
@@ -106,7 +131,7 @@ export default function LocalModeSettings() {
     const {t, i18n} = useTranslation();
     const {themeColors: c} = useTheme();
     const {document, storageError, storageIssue, retryStorage, legacyRemaining, storageSize, mirrorEnabled, mirrorBusy, mirrorError, knownCloudUserId,
-        canChangeMirror, setMirrorEnabled, igdbConfigured, eraseLocalProfile, resetRevision} = useLocalMode();
+        canChangeMirror, setMirrorEnabled, lastSync, syncNow, igdbConfigured, eraseLocalProfile, resetRevision} = useLocalMode();
     const [platform, setPlatform] = useState("");
     const [color, setColor] = useState(DEFAULT_COLOR);
     const [tracker, setTracker] = useState("");
@@ -220,7 +245,15 @@ export default function LocalModeSettings() {
         setDeleting(true);
         try {
             void flushColor();
-            await eraseLocalProfile();
+            let cleanupFailed = false;
+            await eraseLocalProfile(async () => {
+                try {
+                    await clearLibraryPreferences("local");
+                } catch {
+                    cleanupFailed = true;
+                }
+            });
+            if (cleanupFailed) Alert.alert(t("screens.localMode.preferencesError"));
             setPlatform("");
             setTracker("");
             setTrackerError(undefined);
@@ -322,10 +355,17 @@ export default function LocalModeSettings() {
             <View style={styles.row}>
                 <Text style={[styles.label, {color: c.text}]}>{t("screens.localMode.mirrorSwitch")}</Text>
                 <Switch accessibilityLabel={t("screens.localMode.mirrorSwitch")} value={mirrorEnabled}
-                        disabled={deleting || mirrorBusy || !canChangeMirror} trackColor={{true: c.accent}} onValueChange={setMirrorEnabled}/>
+                        disabled={deleting || !!backup || mirrorBusy || !canChangeMirror} trackColor={{true: c.accent}} onValueChange={setMirrorEnabled}/>
             </View>
             <Description>{t(canChangeMirror ? "screens.localMode.mirrorDescription" : "screens.localMode.mirrorPaused")}</Description>
-            {mirrorBusy && <ActivityIndicator color={c.accent}/>}
+            <Description>{t("screens.localMode.lastSync")}{"\n"}
+                {lastSync ? new Date(lastSync.at).toLocaleString(i18n.language, {dateStyle: "medium", timeStyle: "short"})
+                    + " · " + t(lastSync.manual ? "screens.localMode.syncManual" : "screens.localMode.syncAutomatic")
+                    : t("screens.localMode.syncUnknown")}
+            </Description>
+            {mirrorEnabled ? <ModalButton secondary label={t("screens.localMode.syncNow")} onPress={syncNow}
+                                          busy={mirrorBusy} disabled={deleting || !!backup || !canChangeMirror}/> :
+                mirrorBusy && <ActivityIndicator color={c.accent}/>}
             {mirrorError && <ModalText error>{t("screens.localMode.mirrorError")}</ModalText>}
         </Section>}
         <Section title={t("screens.localMode.igdb")}>
@@ -336,6 +376,7 @@ export default function LocalModeSettings() {
                              onPress={() => setShowCredentials(true)}/>}
         </Section>
         <Section title={t("screens.localMode.storage")}>
+            <DatabaseStatus key={resetRevision}/>
             <Description>{t("screens.localMode.gameCount", {count: document.games.length})}</Description>
             <Description>{t("screens.localMode.storageSize", {size})}</Description>
             <Description>{t("screens.localMode.backup")}</Description>

@@ -1,14 +1,15 @@
+import SortMenu from "@/components/SortMenu";
+import {normalizeTitle, sortedGames, sortKeys, type SortKey} from "@/utils/library";
 import {useGamePresentation} from "@/context/localMode";
 import {screenContent} from "@/constants/layout";
 import {ScreenFlatList, ScreenViewport} from "@/components/ScreenViewport";
 import {useLocalSearchParams, Stack, Link, useRouter} from "expo-router";
 import {useTheme} from "@/context/theme";
-import {colors} from "@/constants/theme"
 import {useGroups} from "@/context/GroupsContext";
 import GroupPoster from "@/components/GroupPoster";
-import {Text, View, StyleSheet, Pressable,} from "react-native";
+import {ActivityIndicator, Text, TextInput, View, StyleSheet, Pressable} from "react-native";
 import {useUserGames} from "@/hooks/useUserGames";
-import {useMemo} from "react";
+import {useMemo, useState} from "react";
 import {SymbolView} from "expo-symbols";
 import {useTranslation} from "react-i18next";
 
@@ -22,16 +23,17 @@ function metacriticColor(score: number) {
 
 
 export default function GroupDetail(){
-    const { t: tr } = useTranslation();
+    const { t: tr, i18n } = useTranslation();
     const { id } = useLocalSearchParams<{ id: string }>();
-    const { theme } = useTheme();
+    const {theme, themeColors: t} = useTheme();
     const {platformStyle} = useGamePresentation();
-    const t = colors[theme];
     const {groups, getGamesInGroup } = useGroups();
     const router = useRouter();
-    const {games: allGames} = useUserGames();
+    const {games: allGames, isLoading, error, refresh} = useUserGames();
     const gamesMap = useMemo(() => new Map(allGames.map(g => [g.db_id ?? g.game_id, g])), [allGames]);
 
+    const [sort, setSort] = useState<SortKey | "original">("original");
+    const [search, setSearch] = useState("");
     const group = groups.find((g)=>g.id === id); // AKO grupa NIJE PRONAĐENA
     if(!group){
         return (
@@ -45,6 +47,12 @@ export default function GroupDetail(){
     const games = gameIds
         .map((gameId) => gamesMap.get(gameId))
         .filter((game): game is NonNullable<typeof game> => Boolean(game));
+
+    const query = normalizeTitle(search);
+    const filtered = query ? games.filter(game => normalizeTitle(game.title).includes(query)) : games;
+    const visible = sort === "original" ? filtered : sortedGames(filtered, sort, i18n.language);
+    const completed = games.filter(game => game.status === "completed").length;
+    const percent = games.length ? Math.round(completed / games.length * 100) : 0;
 
     // Prosjek ocjena igara u grupi
     let ratingSum = 0;
@@ -88,10 +96,34 @@ export default function GroupDetail(){
             <ScreenFlatList
                 backgroundColor={t.background}
                 contentContainerStyle={[screenContent.detail, {paddingBottom: 16}]}
-                data={games}
+                keyboardDismissMode="interactive"
+                keyboardShouldPersistTaps="handled"
+                data={visible}
+                ListEmptyComponent={isLoading ? <ActivityIndicator color={t.accent}/> : error ? (
+                    <Pressable onPress={refresh} style={{padding: 16}} accessibilityRole="button">
+                        <Text style={{color: t.accent}}>{tr("ui.retry")}</Text>
+                    </Pressable>
+                ) : games.length ? <Pressable style={{alignItems: "center", padding: 14}} accessibilityRole="button"
+                    onPress={() => setSearch("")}>
+                    <Text style={{color: t.secondaryText}}>{tr("search.rawgNoResults")}</Text>
+                    <Text style={{color: t.accent}}>{tr("ui.reset")}</Text>
+                </Pressable> : <Pressable style={{padding: 18}} accessibilityRole="button" onPress={() =>
+                    router.push({pathname: "/(modals)/modalEditGroups", params: {group: JSON.stringify(group)}})}>
+                    <Text style={{color: t.accent}}>{tr("ui.pick")}</Text>
+                </Pressable>}
                 keyExtractor={game => game.db_id ?? game.game_id}
                 ListHeaderComponent={
                     <>
+                        {games.length > 0 && <View style={{flexDirection: "row", alignItems: "center", gap: 8,
+                            marginHorizontal: 12, marginTop: 8, paddingHorizontal: 12, borderRadius: 22,
+                            backgroundColor: theme === "dark" ? "#2C2C2E" : t.card}}>
+                            <SymbolView name="magnifyingglass" size={18} tintColor={t.secondaryText}/>
+                            <TextInput value={search} onChangeText={setSearch} autoCorrect={false} returnKeyType="search"
+                                clearButtonMode="while-editing" keyboardAppearance={theme}
+                                accessibilityLabel={tr("search.placeholderMyGames")} placeholder={tr("search.placeholderMyGames")}
+                                placeholderTextColor={t.secondaryText} selectionColor={t.accent}
+                                style={{flex: 1, minHeight: 44, fontSize: 17, color: t.text}}/>
+                        </View>}
                         <View style={styles.ratingRow}>
                             {group.type && (
                                 <Text style={{
@@ -107,13 +139,13 @@ export default function GroupDetail(){
                                     fontSize: 14,
                                     marginTop: 14,
                                     fontWeight: "700"
-                                }}><Text style={{color: t.secondaryText}}>{tr("groups.createdLabel")}</Text>{new Date(group.created_at).toLocaleDateString('en-GB').replace(/\//g, '.')}</Text>
+                                }}><Text style={{color: t.secondaryText}}>{tr("groups.createdLabel")}</Text>{new Date(group.created_at).toLocaleDateString(i18n.language)}</Text>
                             )}
                             {group.user_notes && ( // NIJE TRENUTNO IMPLEMNTIRANO U BAZI PODATAKA
                                 <Text style={{color: t.text, fontSize: 16, marginTop: 14, fontStyle: "italic"}}>{group.user_notes}</Text>
                             )}
                         </View>
-                        {(typeof group.rating === "number" || avgRating !== null) && (
+                        {(games.length > 0 || typeof group.rating === "number") && (
                             <View style={styles.groupRatingRow}>
                                 {typeof group.rating === "number" && (
                                     <View style={styles.ratingRowStars}>
@@ -147,7 +179,7 @@ export default function GroupDetail(){
                                             tintColor={t.secondaryText}
                                         />
                                         <Text style={[styles.avgText, {color: t.secondaryText}]}>
-                                            {`${totalPlaytime}h`}
+                                            {`${totalPlaytime.toLocaleString(i18n.language)} h`}
                                         </Text>
                                     </View>
                                 )}
@@ -156,6 +188,15 @@ export default function GroupDetail(){
                         <Text style={{color: t.secondaryText, fontSize: 13, margin: 16, marginBottom: 8}}>
                             {games.length > 0 ? `${games.length} ${games.length === 1 ? tr("groups.gameCountSingle") : tr("groups.gameCountLabel", {count: games.length})}` : ""}
                         </Text>
+                        {!!games.length && <View style={{marginHorizontal: 16, marginBottom: 12, gap: 6}}>
+                            <View style={{flexDirection: "row", alignItems: "center", justifyContent: "space-between"}}>
+                                <Text style={{color: t.text}}>Completed · {completed}/{games.length} · {percent}%</Text>
+                                <SortMenu selected={sort} options={["original", ...sortKeys.slice(2)]} onSelect={setSort}/>
+                            </View>
+                            <View style={{height: 5, borderRadius: 3, backgroundColor: t.card}}>
+                                <View style={{height: 5, borderRadius: 3, width: `${percent}%`, backgroundColor: t.accent}}/>
+                            </View>
+                        </View>}
                     </>
                 }
                 renderItem={({item: game}) => {
@@ -195,7 +236,7 @@ export default function GroupDetail(){
                                         <View style={[styles.platformBadge, {backgroundColor: theme === 'dark' ? '#2C2C2E' : '#F2F2F7'}]}>
                                             <Text style={[styles.platformText, {color: platform.text}]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
                                                 {typeof game.play_time === 'number'
-                                                    ? `${game.play_time}h via ${platform.label}`
+                                                    ? `${game.play_time.toLocaleString(i18n.language)} h · ${platform.label}`
                                                     : `via ${platform.label}`}
                                             </Text>
                                         </View>

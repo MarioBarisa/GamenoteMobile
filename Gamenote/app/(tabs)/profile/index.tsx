@@ -54,7 +54,7 @@ function StatCard({  // reusable za stats
 
 // noinspection JSUnusedGlobalSymbols
 export default function FavoritesScreen() {
-    const {t: tr} = useTranslation();
+    const {t: tr, i18n} = useTranslation();
     const {loggedIn, user, username, signIn, signOut, totpFactors, refreshSecurity, openRecoveredProfile, openProfileAfterSignIn, acknowledgeProfile} = useAuth();
     const {activeSource, document, avatar: avatarBytes, storageError, returnToCloudProfile, setReturnToCloudProfile} = useLocalMode();
     const {claimLocalModeOnboarding} = useSettings();
@@ -264,7 +264,7 @@ export default function FavoritesScreen() {
                         />
                         <StatCard
                             label={tr("profile.hoursPlayed")}
-                            value={`${userInfo.totalPlaytime}h`}
+                            value={`${userInfo.totalPlaytime.toLocaleString(i18n.language)} h`}
                             valueColor="#6476ff"
                             symbolName="clock.fill"
                             symbolColor="#6476ff"
@@ -288,17 +288,10 @@ export default function FavoritesScreen() {
                         />
                         <StatCard
                             label={tr("profile.avgPlaytime")}
-                            value={`${userInfo.avgPlaytime}h`}
+                            value={`${userInfo.avgPlaytime.toLocaleString(i18n.language)} h`}
                             valueColor="#fb2b61"
                             symbolName="chart.bar.fill"
                             symbolColor="#fb2b61"
-                        />
-                        <StatCard
-                            label={tr("profile.inDays")}
-                            value={`${(userInfo.totalPlaytime / 24).toFixed(1)}d`}
-                            valueColor="#fb9207"
-                            symbolName="calendar"
-                            symbolColor="#fb9207"
                         />
                     </View>
 
@@ -604,7 +597,7 @@ export default function FavoritesScreen() {
                             clearButtonMode="unless-editing"
                             style={[styles.systemInput, {color: t.text}]}
                             textContentType="username"
-                            autoComplete="username"
+                            editable={!signingIn}
                             keyboardType="email-address"
                             autoCapitalize="none"
                             autoCorrect={false}
@@ -618,7 +611,6 @@ export default function FavoritesScreen() {
                             containerStyle={{marginHorizontal: 16}}
                             style={[styles.systemInput, {color: t.text, marginHorizontal: 0}]}
                             textContentType="password"
-                            autoComplete="password"
                             value={password}
                             editable={!signingIn}
                             onChangeText={setPassword}

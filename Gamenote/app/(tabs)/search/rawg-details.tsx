@@ -1,3 +1,4 @@
+import GameShareButton from "@/components/GameShareButton";
 import {screenContent} from "@/constants/layout";
 import {ScreenScrollView, ScreenViewport} from "@/components/ScreenViewport";
 import ScreenshotCarousel from "@/components/ScreenshotCarousel";
@@ -6,7 +7,7 @@ import {getIgdbGame, getIgdbSeries} from "@/services/igdbApi";
 import {useEffect, useState} from "react";
 import {useLocalSearchParams, Stack, useRouter, useSegments} from "expo-router";
 import {Image} from "expo-image";
-import {ActivityIndicator, StyleSheet, Text, View, Pressable} from "react-native";
+import {ActionSheetIOS, ActivityIndicator, StyleSheet, Text, View, Pressable} from "react-native";
 import ImageGallery from "@/components/ImageGallery";
 import {useTheme} from "@/context/theme";
 import {SymbolView} from "expo-symbols";
@@ -64,7 +65,7 @@ function getPrequelAndSequel(series: SeriesGame[], currentReleaseDate: string): 
 }
 
 export default function RAWGDetailsScreen() {
-  const {t: tr} = useTranslation();
+  const {t: tr, i18n} = useTranslation();
   const {theme, themeColors: t} = useTheme();
   const {game: rawgParam} = useLocalSearchParams<{ game: string }>();
   const router = useRouter();
@@ -86,12 +87,22 @@ export default function RAWGDetailsScreen() {
   const [screenshots, setScreenshots] = useState<string[]>([]);
   const [seriesData, setSeriesData] = useState<SeriesGame[] | undefined>(undefined);
   const [isLoading, setIsLoading] = useState(!isLocal && !!rawgData?.id);
+  const [detailError, setDetailError] = useState("ui.service");
   const [detailAttempt, setDetailAttempt] = useState(0);
   const [igdbDetails, setIgdbDetails] = useState<{
     id: string; attempt: number; game: Awaited<ReturnType<typeof getIgdbGame>>;
   }>();
   const id = String(rawgData?.id ?? "");
   const hasDetails = typeof rawgData?.description_raw === "string";
+  const [previousId, setPreviousId] = useState(id);
+  if (previousId !== id) {
+    setPreviousId(id);
+    setIsLoading(!isLocal);
+    setEnrichedData(null);
+    setScreenshots([]);
+    setSeriesData(undefined);
+    setSelectedIndex(null);
+  }
   const fromIgdb = id.startsWith("igdb-");
   const needsLocalDetails = isLocal && !hasDetails;
   const detailResult = igdbDetails?.id === id && igdbDetails.attempt === detailAttempt ? igdbDetails : undefined;
@@ -104,7 +115,12 @@ export default function RAWGDetailsScreen() {
     const complete = (game: Awaited<ReturnType<typeof getIgdbGame>>) => {
       if (!controller.signal.aborted) setIgdbDetails({id, attempt: detailAttempt, game});
     };
-    getIgdbGame(id, controller.signal).then(complete, () => complete(null));
+    getIgdbGame(id, controller.signal).then(complete, error => {
+      if (controller.signal.aborted) return;
+      setDetailError(/igdbCredentials|igdbToken/.test(error?.message) ? "ui.credentials" :
+          /network|fetch|offline|timeout/i.test(error?.message) ? "ui.network" : "screens.localMode.igdbDetailsError");
+      complete(null);
+    });
     return () => controller.abort();
   }, [detailAttempt, fromIgdb, id, needsLocalDetails]);
 
@@ -122,7 +138,10 @@ export default function RAWGDetailsScreen() {
 
     const fetchAll = async () => {
       const [details, shots, series] = await Promise.all([
-        getGameDetails(id, controller.signal),
+        getGameDetails(id, controller.signal, true).catch(error => {
+          if (!controller.signal.aborted) setDetailError(/network|fetch|offline|timeout/i.test(error?.message) ? "ui.network" : "ui.service");
+          return null;
+        }),
         getGameScreenshots(id, controller.signal),
         getGameSeries(id, controller.signal),
       ]);
@@ -148,7 +167,7 @@ export default function RAWGDetailsScreen() {
 
     fetchAll();
     return () => controller.abort();
-  }, [id, isLocal]);
+  }, [id, isLocal, detailAttempt]);
 
   if (!rawgData) {
     return (
@@ -159,16 +178,20 @@ export default function RAWGDetailsScreen() {
   }
 
   const data = (isLocal ? detailResult?.game : enrichedData) ?? rawgData;
-  const ownedGame = userGames.find(g => g.game_id === String(rawgData.id));
+  const owned = userGames.filter(g => !!g.db_id && String(g.game_id) === String(rawgData.id));
+  const ownedGame = owned.length > 0;
+  function openRecord(records: Game[]) {
+    const open = (record: Game) => router.push({pathname: `/(tabs)/${tab}/details`, params: {game: JSON.stringify(record)}});
+    if (records.length === 1) return open(records[0]);
+    ActionSheetIOS.showActionSheetWithOptions({options: [...records.map(g => g.platform || g.title), tr("common.cancel")],
+      cancelButtonIndex: records.length}, index => { if (records[index]) open(records[index]); });
+  }
 
   const navigateToReferencedGame = (seriesItem: SeriesGame) => {
     const seriesId = isLocal && id.startsWith("igdb-") ? `igdb-${seriesItem.id}` : String(seriesItem.id);
-    const matched = userGames.find(g => g.game_id === seriesId);
-    if (matched) {
-      router.push({
-        pathname: `/(tabs)/${tab}/details`,
-        params: {game: JSON.stringify(matched)},
-      });
+    const matched = userGames.filter(g => String(g.game_id) === seriesId && !!g.db_id);
+    if (matched.length) {
+      openRecord(matched);
     } else {
       router.push({
         pathname: '/(tabs)/search/rawg-details',
@@ -182,7 +205,8 @@ export default function RAWGDetailsScreen() {
   const {prequel, sequel} = getPrequelAndSequel(seriesData ?? [], data.released ?? '');
   const score = fromIgdb ? data.igdb_rating ?? 0 : data.metacritic ?? rawgData.metacritic ?? 0;
 
-  const game: Partial<Game> = {
+  const game: Partial<Game> & {supported: string[]} = {
+    supported: (data.platforms ?? rawgData.platforms ?? []).map((p: any) => p.platform?.name).filter(Boolean),
     title: data.name ?? rawgData.name ?? '',
     game_id: String(rawgData.id ?? ''),
     image_url: data.background_image ?? rawgData.background_image ?? undefined,
@@ -236,12 +260,16 @@ export default function RAWGDetailsScreen() {
       <Stack.Screen
         options={{
           title: game.title,
+          headerRight: isLocal ? undefined : () => <GameShareButton gameId={game.game_id} title={game.title}/>,
           headerBackTitle: tr("common.back"),
         }}
       />
       <ScreenScrollView contentContainerStyle={[screenContent.detail, {gap: 10, padding: 8}]}
                   backgroundColor={t.background}
                   automaticallyAdjustContentInsets={true}>
+        <Text accessibilityRole="header" selectable style={[screenContent.gameTitle, {color: t.text}]}>
+            {game.title}
+        </Text>
         <View style={[styles.card, {
           backgroundColor: t.card,
           borderColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA',
@@ -256,24 +284,21 @@ export default function RAWGDetailsScreen() {
 
               {ownedGame ? (
                 <Pressable
-                  onPress={() => router.push({
-                    pathname: `/(tabs)/${tab}/details`,
-                    params: {game: JSON.stringify(ownedGame)},
-                  })}
+                  onPress={() => openRecord(owned)}
                   style={[styles.addButton, {backgroundColor: '#4cd964', margin: 12}]}
                 >
-                  <SymbolView name="eye.fill" style={{width: 20, height: 20}} tintColor="#fff"/>
-                  <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>
+                  <Text style={{color: '#fff', fontWeight: '700', fontSize: 16, flexShrink: 1, textAlign: 'center'}}>
                     {tr('search.viewInLibrary')}
                   </Text>
+                  <SymbolView name="arrow.right" size={20} tintColor="#fff"/>
                 </Pressable>
-              ) : unavailableLocalDetails ? (
+              ) : unavailableLocalDetails || (!isLocal && !enrichedData) ? (
                 <View style={{padding: 16, gap: 8}}>
                   <Text accessibilityRole="alert" style={{color: t.secondaryText}}>
-                    {tr(fromIgdb ? "screens.localMode.igdbDetailsError" : "gameDetails.notFound")}
+                    {tr(!isLocal || fromIgdb ? detailError : "gameDetails.notFound")}
                   </Text>
-                  {fromIgdb && <Pressable accessibilityRole="button"
-                    onPress={() => setDetailAttempt(attempt => attempt + 1)}
+                  {(!isLocal || fromIgdb) && <Pressable accessibilityRole="button"
+                    onPress={() => {setIsLoading(!isLocal); setDetailAttempt(attempt => attempt + 1);}}
                     style={[styles.addButton, {backgroundColor: t.accent}]}>
                     <Text style={{color: "#fff", fontWeight: "700"}}>{tr("screens.localMode.retry")}</Text>
                   </Pressable>}
@@ -293,14 +318,6 @@ export default function RAWGDetailsScreen() {
                 </Pressable>
               )}
 
-              {ownedGame ? (
-                <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginBottom: 4}}>
-                  <SymbolView name="checkmark.circle.fill" style={{width: 18, height: 18}} tintColor="#4cd964"/>
-                  <Text style={{color: '#4cd964', fontSize: 14, fontWeight: '700'}}>
-                    {tr('search.inLibrary')}
-                  </Text>
-                </View>
-              ) : null}
               <View style={{padding: 16, gap: 12}}>
                 {platforms !== 'N/A' && (
                   <View style={{flexDirection: 'row', justifyContent: 'space-between'}}>
@@ -326,7 +343,7 @@ export default function RAWGDetailsScreen() {
                 {game.releaseDate ? (
                   <View style={{flexDirection: 'row', justifyContent: 'space-between'}}>
                     <Text style={{color: t.secondaryText, fontSize: 14}}>{tr("gameDetails.releaseYear")}</Text>
-                    <Text style={{color: t.text, fontSize: 14, fontWeight: '600'}}>{game.releaseDate}</Text>
+                    <Text style={{color: t.text, fontSize: 14, fontWeight: '600'}}>{/^\d{4}-\d{2}-\d{2}/.test(game.releaseDate) ? new Date(game.releaseDate.slice(0, 10) + "T12:00:00").toLocaleDateString(i18n?.language) : game.releaseDate}</Text>
                   </View>
                 ) : null}
 

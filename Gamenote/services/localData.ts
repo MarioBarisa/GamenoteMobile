@@ -17,6 +17,7 @@ export type LocalGroup = Omit<Group, "user_id">;
 export type LocalGameGroup = Pick<GameGroup, "id" | "game_id" | "group_id">;
 export type MirrorEntry = {id: string; version: string};
 export type LocalMirror = {
+    lastSync?: {at: number; manual: boolean};
     enabled: boolean;
     games: Record<string, MirrorEntry>;
     groups: Record<string, MirrorEntry>;
@@ -103,6 +104,8 @@ export function localGameFields(game: Game): Game {
         end_date: game.end_date,
         progress_value: game.progress_value,
         progress_total: game.progress_total,
+        progress_unit: game.progress_unit,
+        progress_source: game.progress_source,
         progress_mode: game.progress_mode,
     };
 }
@@ -170,9 +173,13 @@ export function loadLocalData() {
     return serialize(readDocument);
 }
 
-async function replaceDocument(document: LocalDocument, source?: SQLiteDatabase) {
+async function replaceDocument(document: LocalDocument, source?: SQLiteDatabase, afterCommit?: () => Promise<void>) {
     const saved = await replaceDatabase(localDatabase(), document, state.document, source);
-    publish({...saved, document, error: false, resetRevision: state.resetRevision + 1});
+    try {
+        await afterCommit?.();
+    } finally {
+        publish({...saved, document, error: false, resetRevision: state.resetRevision + 1});
+    }
 }
 
 export function deleteLegacyFile() {
@@ -183,8 +190,8 @@ export function deleteLegacyFile() {
     });
 }
 
-export function deleteLocalProfile() {
-    return serialize(() => replaceDocument(emptyDocument()));
+export function deleteLocalProfile(clearPreferences?: () => Promise<void>) {
+    return serialize(() => replaceDocument(emptyDocument(), undefined, clearPreferences));
 }
 
 export function restoreLocalBackup(document: LocalDocument, source?: SQLiteDatabase) {
@@ -226,16 +233,26 @@ export function editLocalDocument<T>(edit: (document: LocalDocument) => T) {
     return updateDocument(edit, {copyAll: true});
 }
 
+export function checkLocalDatabase() {
+    return serialize(async () => {
+        const db = localDatabase();
+        if (!state.document || state.error || !await hasCurrentSchema(db)) return false;
+        const check = await db.getFirstAsync<{quick_check: string}>("PRAGMA quick_check(1)");
+        return check?.quick_check === "ok" && !await db.getFirstAsync("PRAGMA foreign_key_check");
+    });
+}
+
 export function updateLocalMirror(userId: string, apply: (document: LocalDocument, mirror: LocalMirror) => void) {
     return updateDocument(document => {
         const previous = document.mirrors?.[userId];
-        const mirror = {
+        const mirror: LocalMirror = {
+            ...previous,
             enabled: previous?.enabled ?? false,
             games: {...previous?.games}, groups: {...previous?.groups}, links: {...previous?.links},
         };
         const {games, groups, game_groups} = document;
         apply(document, mirror);
-        if (mirror.enabled !== (previous?.enabled ?? false) || games !== document.games ||
+        if (mirror.lastSync !== previous?.lastSync || mirror.enabled !== (previous?.enabled ?? false) || games !== document.games ||
             groups !== document.groups || game_groups !== document.game_groups) {
             document.mirrors = {...document.mirrors, [userId]: mirror};
         }
@@ -394,13 +411,19 @@ export function createLocalGroup(group: Pick<LocalGroup, "name" | "type" | "rati
     });
 }
 
-export function updateLocalGroup(id: string, changes: Partial<LocalGroup>) {
+export function updateLocalGroup(id: string, changes: Partial<LocalGroup>, membership?: {add: string[]; remove: string[]}) {
     return updateDocument(document => {
         const index = document.groups.findIndex(item => item.id === id);
         if (index < 0) throw new Error("localGroup");
         const group = {...document.groups[index]};
         document.groups = [...document.groups];
         document.groups[index] = group;
+        if (membership) {
+            const removed = new Set(membership.remove);
+            document.game_groups = document.game_groups.filter(link => link.group_id !== id || !removed.has(link.game_id));
+            const existing = new Set(document.game_groups.filter(link => link.group_id === id).map(link => link.game_id));
+            linkGames(document, membership.add.filter(game => !existing.has(game)), [id]);
+        }
         if (changes.name !== undefined) group.name = changes.name;
         if (changes.type !== undefined) group.type = changes.type?.toLowerCase() ?? null;
         if (changes.rating !== undefined) group.rating = changes.rating;

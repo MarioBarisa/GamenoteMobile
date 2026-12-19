@@ -36,12 +36,12 @@ export function progressLabel(  //HELPER FUNKCIJA ZA PROGRESS
   const mode = PROGRESS_MODE_MAP[mode_key as StandardMode];
   if (!mode) return null;
   switch (mode.kind) {
-    case 'count':   return value != null && total != null ? `${value}/${total} ( ${Math.round((value / total) * 100)}% )` : `${value ?? 0} ${mode.defaultUnit}`;
+    case 'count':   return value != null && total != null ? `${value}/${total} ( ${achievementPercent(value, total)}% )` : `${value ?? 0} ${mode.defaultUnit}`;
     case 'rank':    return value != null ? `#${value}` : null;
-    case 'ratio':   return value != null && total != null ? `${value}/${total} ( ${Math.round((value / total) * 100)}% )` : null;
+    case 'ratio':   return value != null && total != null ? `${value}/${total} ( ${achievementPercent(value, total)}% )` : null;
     case 'percent': {
       if (total && total > 0 && value != null)
-        return `${value}/${total} ( ${Math.round((value / total) * 100)}% )`;
+        return `${value}/${total} ( ${achievementPercent(value, total)}% )`;
       return null;
     }
   }
@@ -70,8 +70,8 @@ export const PLATFORM_PROGRESS_MODE: Record<string, ProgressModeKey> = {
 
 export function achievementPercent(value?: number, total?: number): number {
   if (!value || !total || total <= 0) return 0
-  const v = Math.min(value, total)
-  return Math.round((v / total) * 100)
+  if (value === total) return 100
+  return Math.max(0, Math.min(99, Math.round((value / total) * 100)))
 }
 
 //BOJE PROGRESS BARA PREMA POSTOTKU PROLAZNOSTI
@@ -87,4 +87,20 @@ export function progressColor(value?: number, total?: number): string {
   if (pct >= 1) return '#EF4444'
   if (pct <= 1) return '#9A9898'
   return '#EF4444'
+}
+export function trackerFields(platform?: string, mode?: ProgressModeKey) {
+  const standard = mode && isProgressModeKey(mode) ? PROGRESS_MODE_MAP[mode] : undefined;
+  return {platform, progress_mode: mode, progress_source: platform || standard?.badgeSource,
+    progress_unit: standard?.defaultUnit};
+}
+
+export function platformFields(platform: string) {
+  return trackerFields(platform, Object.hasOwn(PLATFORM_PROGRESS_MODE, platform) ? PLATFORM_PROGRESS_MODE[platform] : undefined);
+}
+
+export function platformOptions(available: readonly string[], supported: string[] = []) {
+  const names = new Set(supported);
+  const preferred = available.filter(name => names.has(name));
+  return {options: [...preferred, ...available.filter(name => !names.has(name))],
+    initial: preferred.length === 1 ? preferred[0] : undefined};
 }

@@ -12,3 +12,15 @@ export function totpQrMarkup(value: string) {
         return tag.replace(/<svg/i, `<svg viewBox="0 0 ${width} ${height}"`);
     });
 }
+
+export function editedTotpCode(previous: string, text: string, start: number, end: number) {
+    const suffix = previous.slice(end);
+    if (text.startsWith(previous.slice(0, start)) && text.endsWith(suffix)) {
+        const inserted = text.slice(start, text.length - suffix.length);
+        if (inserted.replace(/\D/g, "").length === 6) return normalizeTotpCode(inserted);
+    }
+    if (text.startsWith(previous) && text.slice(previous.length).replace(/\D/g, "").length === 6) {
+        return normalizeTotpCode(text.slice(previous.length));
+    }
+    return normalizeTotpCode(text);
+}

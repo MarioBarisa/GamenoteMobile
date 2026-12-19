@@ -22,6 +22,12 @@ const supabase = {
         const call = {table, op: null, filters: []};
         calls.push(call);
         const builder = {
+            insert: row => {
+                call.op = "insert";
+                call.row = row;
+                return builder;
+            },
+            single: () => builder,
             update: row => {
                 call.op = "update";
                 call.row = row;
@@ -226,4 +232,28 @@ test("Catalog requests preserve special characters and pass through cancellation
     await assert.rejects(catalog.searchGames("retry", 1, controller.signal), /catalogSearch/);
     assert.equal(urls.length, 4);
     assert.equal(urls[0].searchParams.get("search"), "A & B #2");
+});
+
+test("Cloud columns round trip calendar values, hours and progress metadata, including explicit clears", () => {
+    const rows = load("services/userGameRows.ts", {});
+    for (const play_time of [0, 1, 24, 100, 1000, 10000, 10000.25]) {
+        const game = {user_id: "fixture", game_id: "42", status: "playing", play_time,
+            start_date: "2026-10-25T23:59:00-08:00", progress_source: "PlayStation 5", progress_unit: "trophies"};
+        const row = rows.gameToSupabaseRow(game);
+        assert.equal(row.currently_playing, true);
+        assert.equal(row.end_date, null);
+        const patch = rows.partialGameToSupabaseRow({start_date: undefined, end_date: undefined, status: "completed"});
+        assert.deepEqual(patch, {start_date: null, end_date: null, currently_playing: false, status: "completed"});
+        const saved = rows.supabaseRowToGame({...row, id: "db"});
+        for (const key of ["start_date", "play_time", "progress_source", "progress_unit"]) assert.equal(saved[key], game[key]);
+        assert.equal(rows.supabaseRowToGame({...row, ...patch}).start_date, undefined);
+    }
+});
+
+test("Insert returns the generated row ID even when the catalog ID is already in use", async () => {
+    reset(() => ({data: {id: "inserted", game_api_id: "42"}, error: null}));
+    assert.equal(await library.addGame({game_id: "42", title: "Game"}), "inserted");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].op, "insert");
+    assert.equal(calls[0].row.user_id, "user-1");
 });

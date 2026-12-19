@@ -6,12 +6,12 @@ import {useAuth} from "./auth";
 import {useLocalMode} from "./localMode";
 import {useUserGames} from "./UserGamesContext";
 import {recapCompleted, markRecapCompleted} from "@/services/recap/notice";
-import {activeRecapYear} from "@/services/recap/model";
+import {recapPeriod} from "@/services/recap/model";
 import {editionKey, fetchRecap, type Source} from "@/services/recap/source";
 import {supabase} from "@/services/supabase";
 import {localUuid} from "@/services/localData";
 
-const preview = __DEV__ && process.env.EXPO_PUBLIC_RECAP_DEV_PREVIEW === "true";
+const allowPreview = __DEV__ && process.env.EXPO_PUBLIC_RECAP_DEV_PREVIEW === "true";
 const RecapContext = createContext<{
     source: Source;
     edition: string;
@@ -26,29 +26,35 @@ export function loadRecap(source: Source, mode: "availability" | "full", signal:
     return fetchRecap(source, mode, (name, args) => supabase.rpc(name, args), signal);
 }
 
-function useEditionYear() {
-    const [year, setYear] = useState(() => activeRecapYear(new Date(), preview));
+function currentPeriod() {
+    return recapPeriod(new Date(), allowPreview);
+}
+
+function useEditionPeriod() {
+    const [period, setPeriod] = useState(currentPeriod);
     const [refresh, setRefresh] = useState(0);
     useEffect(() => {
         let checked = Date.now();
         let timer: ReturnType<typeof setTimeout>;
         function tick() {
             clearTimeout(timer);
-            setYear(activeRecapYear(new Date(), preview));
+            const next = currentPeriod();
+            setPeriod(previous => previous.year === next.year && previous.preview === next.preview ? previous : next);
             timer = setTimeout(tick, 60000 - Date.now() % 60000);
+            return next;
         }
         tick();
         const listener = AppState.addEventListener("change", state => {
             if (state !== "active") return;
-            tick();
-            if (!preview && Date.now() - checked >= 60000) {
+            const next = tick();
+            if (!next.preview && Date.now() - checked >= 60000) {
                 checked = Date.now();
                 setRefresh(value => value + 1);
             }
         });
         return () => { clearTimeout(timer); listener.remove(); };
     }, []);
-    return {year, refresh};
+    return {...period, refresh};
 }
 
 function useLocalOwner(revision: number) {
@@ -74,7 +80,7 @@ export function RecapProvider({children}: {children: ReactNode}) {
     const {user} = useAuth();
     const {activeSource, document, resetRevision, switchingToCloud} = useLocalMode();
     const {games} = useUserGames();
-    const {year, refresh} = useEditionYear();
+    const {year, preview, refresh} = useEditionPeriod();
     const localOwner = useLocalOwner(resetRevision);
     const local = activeSource === "local";
     const owner = local ? localOwner : user?.id;
@@ -82,7 +88,7 @@ export function RecapProvider({children}: {children: ReactNode}) {
     const source = useMemo(() => {
         if (!year || !owner || switchingToCloud || (local && !localGames)) return null;
         return {owner, year, preview, localGames, games, refresh};
-    }, [year, owner, switchingToCloud, local, localGames, games, refresh]);
+    }, [year, preview, owner, switchingToCloud, local, localGames, games, refresh]);
     const edition = source && editionKey(source);
     const session = useMemo(() => ({edition}), [edition]);
     const [ready, setReady] = useState<typeof session | null>(null);
@@ -114,15 +120,17 @@ export function RecapProvider({children}: {children: ReactNode}) {
     }, [source, edition, session]);
 
     const open = useCallback(() => {
-        if (!edition || current.current !== session || activeRecapYear(new Date(), preview) !== year) return;
+        const now = currentPeriod();
+        if (!edition || current.current !== session || now.year !== year || now.preview !== preview) return;
         router.push({pathname: "/(modals)/recap", params: {edition}});
-    }, [edition, session, year]);
+    }, [edition, session, year, preview]);
 
     const complete = useCallback(() => {
-        if (!edition || current.current !== session || activeRecapYear(new Date(), preview) !== year) return;
+        const now = currentPeriod();
+        if (!edition || current.current !== session || now.year !== year || now.preview !== preview) return;
         markRecapCompleted(edition);
         setCompleted(edition);
-    }, [edition, session, year]);
+    }, [edition, session, year, preview]);
 
     const value = available && edition && source ? {source, edition, completed: completed === edition, complete, open} : null;
     return <RecapContext.Provider value={value}>{children}</RecapContext.Provider>;

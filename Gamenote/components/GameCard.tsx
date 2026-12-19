@@ -25,7 +25,7 @@ interface Props {
 }
 
 export default memo(function GameCard({ game, tab, width, onDelete }: Props) {
-  const {t: tr} = useTranslation();
+  const {t: tr, i18n} = useTranslation();
   const { theme } = useTheme()
   const t = colors[theme]
     const isLargeScreen = width >= 368;
@@ -86,7 +86,9 @@ export default memo(function GameCard({ game, tab, width, onDelete }: Props) {
 
   return (
       <>
-      <Pressable ref={cardRef} onPress={handlePress} onLongPress={handleContextMenu} accessibilityLabel={tr('gameCard.openA11y', {title: game.title})} style={({pressed})=>[{opacity: pressed ? 0.8 : 1}]}>
+      <Pressable ref={cardRef} onPress={handlePress} onLongPress={handleContextMenu} accessibilityRole="button"
+          accessibilityLabel={[tr('gameCard.openA11y', {title: game.title}), platform?.label,
+              game.rating ? game.rating + "/5" : "", hasProgress ? pct + "%" : ""].filter(Boolean).join(", ")} style={({pressed})=>[{opacity: pressed ? 0.8 : 1}]}>
             <View style={[
               styles.card,
               {
@@ -161,7 +163,7 @@ export default memo(function GameCard({ game, tab, width, onDelete }: Props) {
                             ]}>
                                 <Text style={[styles.badgePlaytime, {color: platform.text, fontSize: isLargeScreen ? 13 : 11}]}>
                                     {typeof game.play_time === 'number'
-                                      ? `${game.play_time}h via ${platform.label}`
+                                      ? `${game.play_time.toLocaleString(i18n.language)} h · ${platform.label}`
                                       : `via ${platform.label}`}
                                 </Text>
                             </View>

@@ -23,13 +23,14 @@ type Props = Pick<FlatListProps<Game>, "ListHeaderComponent" | "ListFooterCompon
     compact: boolean;
     onDelete: (id: string) => Promise<void>;
     showSkeleton?: boolean;
+    empty?: React.ReactElement;
 };
 
 function RowSeparator() {
     return <View style={styles.separator}/>;
 }
 
-export default function GameLibraryList({games, tab, compact, onDelete, showSkeleton, ...props}: Props) {
+export default function GameLibraryList({games, tab, compact, onDelete, showSkeleton, empty, ...props}: Props) {
     const {themeColors} = useTheme();
     const {width: windowWidth} = useWindowDimensions();
     const {left, right} = useSafeAreaInsets();
@@ -101,7 +102,7 @@ export default function GameLibraryList({games, tab, compact, onDelete, showSkel
                         ) : (
                             <>{Array.from({length: 4}, (_, index) => <GameCardSkeleton key={index}/>)}</>
                         )
-                    ) : undefined}
+                    ) : empty}
                 />
             </View>
         </SafeAreaView>

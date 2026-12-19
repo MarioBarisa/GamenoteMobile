@@ -8,7 +8,7 @@ import Svg, {Defs, LinearGradient, Pattern, Rect, Stop, Circle} from "react-nati
 import {router} from "expo-router";
 import {useLocalPoster} from "@/hooks/useLocalScreenshots";
 import {useUserGames} from "@/hooks/useUserGames";
-import {httpUrl} from "@/services/localData";
+import {getLocalState, httpUrl, localImageUrl} from "@/services/localData";
 import {recapSurprises, type Favorite, type Milestone, type Review} from "@/services/recap/model";
 import {formatters, type Palette} from "@/services/recap/style";
 import {Logo} from "./Logo";
@@ -19,15 +19,19 @@ type CoverProps = {game: Milestone; local: boolean; colors: Palette; reduced: bo
 
 function Cover({game, local, colors, reduced, ratio}: CoverProps) {
     const localUri = useLocalPoster(local ? game.id : null);
-    const uri = local ? localUri : httpUrl(game.image ?? "")?.href;
-    const [failed, setFailed] = useState(false);
+    const source = game.image ?? undefined;
+    const uri = local
+        ? localUri ?? (getLocalState().posters?.has(game.id) ? undefined : localImageUrl(source))
+        : httpUrl(source)?.href;
+    const [failedUri, setFailedUri] = useState<string>();
+    const cachePolicy = local ? "memory" : "memory-disk";
     const reveal = useProgress(1380, reduced);
     const motion = useAnimatedStyle(() => ({transform: [{scale: 1 + .13 * (1 - reveal.get()) ** 4}]}));
     return <>
-        {uri && !failed && <Image source={{uri}} blurRadius={24} style={[StyleSheet.absoluteFill, {opacity: colors.dark ? .21 : .08}]}/>}
+        {uri && uri !== failedUri && <Image source={{uri}} cachePolicy={cachePolicy} blurRadius={24} style={[StyleSheet.absoluteFill, {opacity: colors.dark ? .21 : .08}]}/>}
         <View style={{aspectRatio: ratio, width: "100%", overflow: "hidden", backgroundColor: colors.line}}>
-            {uri && !failed ? <Animated.View style={[StyleSheet.absoluteFill, motion]}>
-                <Image source={{uri}} style={StyleSheet.absoluteFill} onError={() => setFailed(true)} contentFit="cover"/>
+            {uri && uri !== failedUri ? <Animated.View style={[StyleSheet.absoluteFill, motion]}>
+                <Image source={{uri}} cachePolicy={cachePolicy} style={StyleSheet.absoluteFill} onError={() => setFailedUri(uri)} contentFit="cover"/>
             </Animated.View> : <>
                 <Svg width="100%" height="100%">
                     <Defs>

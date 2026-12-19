@@ -56,10 +56,11 @@ export function zagrebDate(date: Date) {
     return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-export function activeRecapYear(now = new Date(), preview = false) {
+export function recapPeriod(now = new Date(), allowPreview = false) {
     const [year, month, day] = zagrebDate(now).split("-").map(Number);
-    if (month === 1 && day === 1) return year - 1;
-    return preview || (month === 12 && day >= 15) ? year : null;
+    if (month === 1 && day === 1) return {year: year - 1, preview: false};
+    if (month === 12 && day >= 15) return {year, preview: false};
+    return {year: allowPreview ? year : null, preview: allowPreview};
 }
 
 export function differentStory(a: Story, b: Story) {

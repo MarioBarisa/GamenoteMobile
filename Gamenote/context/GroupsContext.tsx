@@ -2,7 +2,6 @@ import {GameGroup, Group} from "@/common/groups";
 import {createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, type SetStateAction} from "react";
 import {MOCK_GAME_GROUPS, MOCK_GROUPS} from "@/constants/PLACEHOLDER_GROUPS.TSX";
 import {useAuth} from "@/context/auth";
-import {supabase} from "@/services/supabase";
 import {useLocalMode} from "@/context/localMode";
 import {addLocalGameToGroup, createLocalGroup, deleteLocalGroup, loadLocalData, LOCAL_USER_ID,
     removeLocalGameFromGroup, updateLocalGroup} from "@/services/localData";
@@ -15,7 +14,7 @@ type GroupsContextType = {
     isLoading: boolean;
     error: string | null;
     addGroup: (group: Omit<Group, "id" | "created_at"> & Partial<Pick<Group, "id" | "created_at">>, gameIds?: string[]) => Promise<Group | undefined>;
-    updateGroup: (groupId: string, payload: Partial<Group>) => Promise<void>;
+    updateGroup: (groupId: string, payload: Partial<Group>, membership?: {add: string[]; remove: string[]}) => Promise<void>;
     removeGroup: (groupId: string) => Promise<void>;
     addGameToGroup: (gameId: string, groupId: string) => Promise<void>;
     removeGameFromGroup: (gameId: string, groupId: string) => Promise<void>;
@@ -78,7 +77,7 @@ function useLocalGroups(): GroupsContextType {
         groups, gameGroups, isLoading: !document && !storageError,
         error: storageError ? "screens.localMode.storageError" : null,
         addGroup: async (group, gameIds) => ({...await createLocalGroup({name: group.name, type: group.type, rating: group.rating}, gameIds), user_id: LOCAL_USER_ID}),
-        updateGroup: async (id, changes) => { await updateLocalGroup(id, changes); },
+        updateGroup: async (id, changes, membership) => { await updateLocalGroup(id, changes, membership); },
         removeGroup: deleteLocalGroup,
         addGameToGroup: addLocalGameToGroup,
         removeGameFromGroup: removeLocalGameFromGroup,
@@ -127,9 +126,8 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
             setGroups(collections);
             setGameGroups(links);
             if (manual) requestMirrorRefresh();
-        }).catch(err => {
+        }).catch(() => {
             if (controller.signal.aborted) return;
-            console.error('Failed to refresh groups:', err);
             setError('Failed to load groups');
         }).finally(() => {
             if (pending.current === controller) pending.current = null;
@@ -171,8 +169,8 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
             requestMirrorRefresh();
             return created;
         } catch (err) {
-            console.error('Failed to create group:', err);
             setError('Failed to create group');
+            throw err;
         }
     };
 
@@ -190,97 +188,35 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
             requestMirrorRefresh();
             setGroups((prev) => prev.map((g) => g.id === groupId ? {...g, ...normalized} : g));
         } catch (err) {
-            console.error('Failed to update group:', err);
             setError('Failed to update group');
             throw err;
         }
     };
 
     const removeGroup = async (groupId: string) => {
-        setGroups((prev) => prev.filter((g) => g.id !== groupId));
-        setGameGroups((prev) => prev.filter((g) => g.group_id !== groupId));
-
-        if (!loggedIn || !session?.user.id) return;
-
-        try {
+        if (loggedIn && session?.user.id) {
             await groupsApi.deleteGroup(groupId, session.user.id);
             requestMirrorRefresh();
-        } catch (err) {
-            console.error('Failed to delete group:', err);
-            setError('Failed to delete group');
         }
+        setGroups(prev => prev.filter(g => g.id !== groupId));
+        setGameGroups(prev => prev.filter(g => g.group_id !== groupId));
     };
 
-    async function resolveGameId(gameId: string): Promise<string> {
-        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-        if (uuidRegex.test(gameId)) return gameId;
-
-        if (!session?.user.id) return gameId;
-
-        const {data} = await supabase
-            .from('games')
-            .select('id')
-            .eq('game_api_id', gameId)
-            .eq('user_id', session.user.id)
-            .maybeSingle();
-
-        return data?.id ?? gameId;
-    }
-
     const addGameToGroup = async (gameId: string, groupId: string) => {
-        const resolvedId = await resolveGameId(gameId);
-
-        const exists = gameGroups.some(
-            (g) => g.game_id === resolvedId && g.group_id === groupId
-        );
-        if (exists) return;
-
-        setGameGroups((prev) => [
-            ...prev,
-            {
-                id: Date.now().toString(),
-                user_id: session?.user.id ?? "user1",
-                game_id: resolvedId,
-                group_id: groupId,
-                created_at: new Date().toISOString(),
-            }
-        ]);
-
-        if (!loggedIn || !session?.user.id) return;
-
-        try {
-            await groupsApi.addGameToGroup({
-                user_id: session.user.id,
-                group_id: groupId,
-                game_id: resolvedId,
-            });
-            requestMirrorRefresh();
-        } catch (err) {
-            console.error('Failed to add game to group:', err);
-            setError('Failed to add game to group');
-        }
+        if (!gameId || !groupId) throw new Error("missingId");
+        const link = {user_id: session?.user.id ?? "user1", game_id: gameId, group_id: groupId};
+        const saved = loggedIn && session?.user.id ? await groupsApi.addGameToGroup(link)
+            : {...link, id: Date.now().toString(), created_at: new Date().toISOString()};
+        setGameGroups(prev => prev.some(g => g.game_id === gameId && g.group_id === groupId) ? prev : [...prev, saved]);
+        if (loggedIn) requestMirrorRefresh();
     };
 
     const removeGameFromGroup = async (gameId: string, groupId: string) => {
-        const resolvedId = await resolveGameId(gameId);
-
-        setGameGroups((prev) =>
-            prev.filter((g) => !(g.game_id === resolvedId && g.group_id === groupId))
-        );
-
-        if (!loggedIn || !session?.user.id) return;
-
-        try {
-            await groupsApi.removeGameFromGroup({
-                user_id: session.user.id,
-                group_id: groupId,
-                game_id: resolvedId,
-            });
+        if (loggedIn && session?.user.id) {
+            await groupsApi.removeGameFromGroup({user_id: session.user.id, group_id: groupId, game_id: gameId});
             requestMirrorRefresh();
-        } catch (err) {
-            console.error('Failed to remove game from group:', err);
-            setError('Failed to remove game from group');
         }
+        setGameGroups(prev => prev.filter(g => g.game_id !== gameId || g.group_id !== groupId));
     };
 
     return {

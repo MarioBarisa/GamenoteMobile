@@ -4,7 +4,7 @@ import {Stack, useRouter} from "expo-router";
 import type {AuthMFAEnrollTOTPResponse, Session} from "@supabase/supabase-js";
 import {SvgXml} from "react-native-svg";
 import {SymbolView} from "expo-symbols";
-import {setStringAsync} from "expo-clipboard";
+import {useCopy} from "@/hooks/useCopy";
 import {useTranslation} from "react-i18next";
 import {useAuth} from "@/context/auth";
 import {useTheme} from "@/context/theme";
@@ -75,15 +75,7 @@ export default function TotpSettingsModal() {
         }
     };
 
-    const copyText = async (value: string) => {
-        const copied = await setStringAsync(value).catch(() => false);
-        if (!copied) {
-            setError("mfa.copyError");
-            return;
-        }
-        setError("");
-        setNotice("mfa.copied");
-    };
+    const {copy, copied} = useCopy();
 
     const start = (nextAction: Action, id = "") => {
         setAction(nextAction);
@@ -201,10 +193,11 @@ export default function TotpSettingsModal() {
                                 fallback={<ModalText>{t("mfa.copySeed")}</ModalText>}/>
                     </View>
                 </View>
-                <TotpCodeInput {...fieldProps} value={code} onChange={setCode} disabled={busy}/>
+                <TotpCodeInput {...fieldProps} value={code} invalid={error === "mfa.invalidCode"}
+                    onChange={value => {setError(""); setCode(value);}} disabled={busy}/>
                 <ModalButton label={t("mfa.verify")} onPress={activate} disabled={code.length !== 6 && !busy} busy={busy}/>
                 <Text selectable style={secretTextStyle}>{enrollment.totp.secret}</Text>
-                <ModalButton secondary label={t("mfa.copySeed")} disabled={busy} onPress={() => copyText(enrollment.totp.secret)}/>
+                <ModalButton secondary label={t("mfa.copySeed")} disabled={busy} copyState={copied === "seed"} onPress={() => copy("seed", enrollment.totp.secret)}/>
                 <ModalButton secondary label={t("mfa.openPasswords")} disabled={busy} onPress={() => {
                     Linking.openURL(`apple-${enrollment.totp.uri}`).catch(() => setError("mfa.passwordsUnavailable"));
                 }}/>
@@ -217,7 +210,7 @@ export default function TotpSettingsModal() {
                 {codes.length ? <>
                     <ModalText>{t("mfa.saveCodes")}</ModalText>
                     <Text selectable style={secretTextStyle}>{codes.join("\n")}</Text>
-                    <ModalButton label={t("mfa.copyCodes")} onPress={() => copyText(codes.join("\n"))}/>
+                    <ModalButton label={t("mfa.copyCodes")} copyState={copied === "codes"} onPress={() => copy("codes", codes.join("\n"))}/>
                 </> : <>
                     <ModalText>{t("mfa.issuePending")}</ModalText>
                     <ModalButton label={t("mfa.retry")} onPress={() => run(owner => issueCodes(owner, factorId))} busy={busy}/>

@@ -62,7 +62,7 @@ export default function LocalGamePhotos({gameId, changes, onChange, picking, set
                 </Pressable>
                 {poster && <Pressable accessibilityRole="button" disabled={picking || saving} style={styles.remove}
                                       accessibilityLabel={t("screens.localMode.removePoster")}
-                                      onPress={() => onChange({...changes, poster: null})}>
+                                      onPress={() => onChange({...changes, poster: savedPoster ? null : undefined})}>
                     <SymbolView name="minus.circle.fill" size={22} tintColor={colors.destructive}/>
                 </Pressable>}
             </View>

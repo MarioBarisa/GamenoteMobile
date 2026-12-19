@@ -1,48 +1,45 @@
+import {useFormSave, saveError} from "@/hooks/useFormSave";
+import {useGameForm} from "@/hooks/useGameForm";
 import LocalGamePhotos from "@/components/LocalGamePhotos";
 import type {LocalPhotoChanges} from "@/services/localDatabase";
 import {ModalInput} from "@/components/AccountModal";
-import {screenContent} from "@/constants/layout";
+import {gameFormStyles as styles, screenContent} from "@/constants/layout";
 import {useLocalMode} from "@/context/localMode";
 import {
-    ActivityIndicator, Alert, Platform,
+    ActivityIndicator, Alert,
     Pressable,
     ScrollView,
-    StyleSheet,
     Switch,
     Text,
     TextInput,
     View
 } from 'react-native';
-import {useLocalSearchParams, useRouter} from "expo-router";
+import {useLocalSearchParams} from "expo-router";
 import {useTheme} from "@/context/theme";
 import {Game} from "@/common/Game";
 import {useState} from "react";
 import {SymbolView} from "expo-symbols";
-import DateTimePicker from "@react-native-community/datetimepicker";
 import {useUserGames} from "@/hooks/useUserGames";
 import {useGroups} from "@/context/GroupsContext";
 import {
-    STATUS_CONFIG, GAME_STATUSES, endDateForStatus, endsBeforeStart, gameDate, localISODate, startDateForStatus
+    STATUS_CONFIG, GAME_STATUSES, gameDate
 } from "@/common/StatusCommons";
-import * as Haptics from 'expo-haptics';
-import {validTrackerProgress, PROGRESS_MODES, PLATFORM_PROGRESS_MODE} from "@/common/ProgressSources";
+import {PROGRESS_MODES, type ProgressModeKey, platformFields, platformOptions} from "@/common/ProgressSources";
 import {useTranslation} from "react-i18next";
 import SelectMenu from "@/components/SelectMenu";
 
 export default function AddGameModal() {
-    const {t: tr} = useTranslation();
+    const {t: tr, i18n} = useTranslation();
     const {game: gameParam} = useLocalSearchParams<{ game: string }>();
-    const router = useRouter();
     const {theme, themeColors: t} = useTheme();
     const {addGame} = useUserGames();
     const {activeSource, document} = useLocalMode();
     const progressModes = activeSource === "local" ? [...PROGRESS_MODES, ...document?.trackers ?? []] : PROGRESS_MODES;
     const isLocal = activeSource === "local";
     const manual = isLocal && !gameParam;
-    const [saving, setSaving] = useState(false);
     const {groups, addGameToGroup} = useGroups();
 
-    const ravgGame: Partial<Game> = (() => {
+    const ravgGame: Partial<Game> & {supported?: string[]} = (() => {
         try {
             return gameParam ? JSON.parse(gameParam) : {};
         } catch {
@@ -50,60 +47,40 @@ export default function AddGameModal() {
         }
     })();
 
-    const [automaticStart, setAutomaticStart] = useState(true);
-    const [form, setForm] = useState<Partial<Game>>({
-        status: undefined,
-        rating: undefined,
-        play_time: undefined,
-        notes: undefined,
-        start_date: localISODate(),
-        end_date: undefined,
-        progress_value: undefined,
-        progress_total: 100,
-        platform: undefined,
-        progress_mode: undefined,
-    });
-    const [picking, setPicking] = useState(false);
-    const [photos, setPhotos] = useState<LocalPhotoChanges>({added: [], removed: []});
-    const [includeDescription, setIncludeDescription] = useState(false);
-    const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
-
-    const PLATFORMS = isLocal ? document?.platforms ?? [] : [
+    const available = isLocal ? document?.platforms ?? [] : [
         'PlayStation 5', 'PlayStation 4',
         'Xbox Series X/S', 'Xbox One',
         'Nintendo Switch', 'Nintendo Switch 2',
         'PC', 'iOS', 'Android', 'Other'
     ] as const;
 
+    const {options: PLATFORMS, initial} = platformOptions(available, ravgGame.supported);
+    const [form, setForm] = useState<Partial<Game>>({
+        status: undefined,
+        rating: undefined,
+        play_time: undefined,
+        notes: undefined,
+        start_date: undefined,
+        end_date: undefined,
+        progress_value: undefined,
+        progress_total: initial && platformFields(initial).progress_unit === "%" ? 100 : undefined,
+        platform: undefined,
+        progress_mode: undefined,
+        ...(initial ? platformFields(initial) : {}),
+    });
+    const [picking, setPicking] = useState(false);
+    const [photos, setPhotos] = useState<LocalPhotoChanges>({added: [], removed: []});
+    const [includeDescription, setIncludeDescription] = useState(false);
+    const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
+
     const patch = (key: keyof Game, value: any) => setForm(prev => ({...prev, [key]: value}));
 
-    const validate = (): boolean => {
-        const missing: string[] = [];
-        if (!form.status) missing.push(tr('editGame.statusLabel'));
-        if (!form.platform && (!isLocal || PLATFORMS.length)) missing.push(tr('editGame.platformLabel'));
-        if (manual && !form.title?.trim()) missing.push(tr("screens.localMode.gameTitle"));
-        if (missing.length > 0) {
-            Alert.alert(tr('addGame.requiredAlert'), missing.join('\n'));
-            return false;
-        }
-        if (endsBeforeStart(form.start_date, form.end_date)) {
-            Alert.alert(tr('editGame.errorTitle'), tr('editGame.dateOrderError'));
-            return false;
-        }
-        if (form.progress_mode?.startsWith("local_") && !validTrackerProgress(form.progress_value, form.progress_total)) {
-            Alert.alert(tr("editGame.errorTitle"), tr("screens.localMode.trackerProgressError"));
-            return false;
-        }
-        if (form.progress_value !== undefined && form.progress_total !== undefined && form.progress_value > form.progress_total) {
-            Alert.alert(tr('editGame.errorTitle'), tr('editGame.achievementsError'));
-            return false;
-        }
-        return true;
-    };
-
+    const {setScroll, ...fields} = useGameForm(form, setForm, true, manual, !isLocal || !!PLATFORMS.length);
+    const save = useFormSave(fields.dirty || includeDescription || !!selectedGroupIds.length ||
+        !!photos.added.length || !!photos.removed.length || !!photos.poster, picking);
+    const {saving} = save;
     const handleAdd = async () => {
-        if (saving || picking || !validate()) return;
-
+        if (!fields.validate() || !save.begin()) return;
         const completeGame: Game = {
             title: manual ? form.title?.trim() ?? '' : ravgGame.title ?? '',
             game_id: ravgGame.game_id ?? '',
@@ -126,28 +103,23 @@ export default function AddGameModal() {
             start_date: form.start_date,
             end_date: form.end_date,
             progress_value: form.progress_value,
-            progress_total: form.progress_total ?? 100,
+            progress_total: form.progress_total,
             progress_mode: form.progress_mode,
+            progress_source: form.progress_source,
+            progress_unit: form.progress_unit,
         };
-
-        if (isLocal) setSaving(true);
         try {
-            await addGame(completeGame, isLocal ? selectedGroupIds : undefined, isLocal ? photos : undefined);
-            if (!isLocal) {
-                for (const groupId of selectedGroupIds) await addGameToGroup(completeGame.game_id, groupId);
-            }
-            Alert.alert(tr('addGame.addedTitle'), tr('addGame.addedMsg', {title: completeGame.title}), [
-                {text: 'OK', onPress: () => router.back()}
-            ]);
-        } catch {
-            Alert.alert(tr('editGame.errorTitle'), tr(isLocal ? 'screens.localMode.storageError' : 'editGame.achievementsError'));
-        } finally {
-            if (isLocal) setSaving(false);
+            const id = await addGame(completeGame, isLocal ? selectedGroupIds : undefined, isLocal ? photos : undefined);
+            await save.finish(isLocal ? [] : selectedGroupIds.map(groupId => () => addGameToGroup(id ?? "", groupId)));
+        } catch (error) {
+            save.unlock();
+            Alert.alert(tr("editGame.errorTitle"), tr(saveError(error, isLocal)));
         }
     };
 
     return (
-        <ScrollView contentContainerStyle={[screenContent.form, {gap: 10, padding: 8}]}
+        <ScrollView ref={setScroll} scrollEnabled={!saving} keyboardDismissMode="interactive"
+                    contentContainerStyle={[screenContent.form, styles.content]}
                     style={{backgroundColor: t.backgroundModal}}
                     contentInsetAdjustmentBehavior="automatic"
                     automaticallyAdjustContentInsets={true}
@@ -158,161 +130,123 @@ export default function AddGameModal() {
                 backgroundColor: t.card,
                 borderColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA',
             }]}>
-                <View style={{padding: 16}}>
-                    {manual ? <ModalInput value={form.title} onChangeText={value => patch("title", value)}
-                                                accessibilityLabel={tr("screens.localMode.gameTitle")} placeholder={tr("screens.localMode.gameTitle")} maxLength={160}/>
-                        : <Text style={{color: t.text, fontSize: 22, fontWeight: '800'}} numberOfLines={2}>{ravgGame.title}</Text>}
-                    {ravgGame.releaseDate ? (
-                        <Text style={{color: t.secondaryText, fontSize: 14, marginTop: 4}}>
-                            {ravgGame.releaseDate}
-                        </Text>
-                    ) : null}
-                </View>
+                {manual ? (
+                    <ModalInput {...fields.input("title")} editable={!saving} value={form.title}
+                                onChangeText={value => patch("title", value)} maxLength={160}
+                                accessibilityLabel={tr("screens.localMode.gameTitle")} placeholder={tr("screens.localMode.gameTitle")}/>
+                ) : <Text style={[styles.title, {color: t.text}]}>{ravgGame.title}</Text>}
+                {ravgGame.releaseDate ? (
+                    <Text style={{color: t.secondaryText, fontSize: 14, marginTop: 4}}>
+                        {gameDate(ravgGame.releaseDate)?.toLocaleDateString(i18n?.language) ?? ravgGame.releaseDate}
+                    </Text>
+                ) : null}
+                {fields.error("title")}
             </View>
-
-            <View style={styles.section}>
-                <View style={{flexDirection: 'row', gap: 8, paddingVertical: 8}}>
+            <View pointerEvents={saving ? "none" : "auto"} onLayout={e => {fields.setSection(e.nativeEvent.layout.y);}} style={styles.section}>
+                <View {...fields.row("rating")} style={styles.row}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.ratingLabel')}</Text>
-                    {[1, 2, 3, 4, 5].map(star => (
-                        <Pressable key={star}
-                                   onPress={() => patch('rating', star === form.rating ? undefined : star)}
-                                   hitSlop={8}>
-                            <SymbolView
-                                name={star <= (form.rating ?? 0) ? 'star.fill' : 'star'}
-                                style={{width: 32, height: 32}}
-                                tintColor={star <= (form.rating ?? 0) ? '#FF9F0A' : t.secondaryText}
-                            />
-                        </Pressable>
-                    ))}
+                    <View style={[styles.controls, {gap: 0}]}>
+                        {[1, 2, 3, 4, 5].map(star => (
+                            <Pressable key={star}
+                                       onPress={() => patch('rating', star === form.rating ? undefined : star)}
+                                       accessibilityRole="button" accessibilityLabel={star + "/5"} accessibilityState={{selected: form.rating === star}} style={styles.star}>
+                                <SymbolView
+                                    name={star <= (form.rating ?? 0) ? 'star.fill' : 'star'}
+                                    style={{width: 32, height: 32}}
+                                    tintColor={star <= (form.rating ?? 0) ? '#FF9F0A' : t.secondaryText}
+                                />
+                            </Pressable>
+                        ))}
+                    </View>
                 </View>
-
-                <View style={{flexDirection: 'row', gap: 8, paddingVertical: 8, alignItems: 'center'}}>
-                    <Text style={[styles.label, {color: t.text}]}>{tr('editGame.startDateLabel')}</Text>
-                    {form.start_date ? (
-                        <DateTimePicker
-                            accessibilityLabel={tr('editGame.startDateLabel')}
-                            value={gameDate(form.start_date)}
-                            mode="date"
-                            display="compact"
-                            onValueChange={(_e, date) => {
-                                setAutomaticStart(false);
-                                patch('start_date', localISODate(date));
-                            }}
-                            maximumDate={new Date()}
-                        />
-                    ) : (
-                        <Pressable onPress={() => {
-                            setAutomaticStart(false);
-                            patch('start_date', localISODate());
-                        }} accessibilityRole="button">
-                            <Text style={{color: t.accent}}>{tr('editGame.addDate')}</Text>
-                        </Pressable>
-                    )}
-                </View>
-
-                <View style={{flexDirection: 'row', gap: 8, paddingVertical: 8, alignItems: 'center'}}>
-                    <Text style={[styles.label, {color: t.text}]}>{tr('editGame.endDateLabel')}</Text>
-                    <DateTimePicker
-                        accessibilityLabel={tr('editGame.endDateLabel')}
-                        value={gameDate(form.end_date)}
-                        mode="date"
-                        display="compact"
-                        onValueChange={(_e, date) => {
-                            patch('end_date', localISODate(date));
-                        }}
-                        maximumDate={new Date()}
-                    />
-                </View>
-
-                <View style={{flexDirection: "row", alignItems: "center", gap: 8}}>
-                    <Text style={[styles.label, {color: t.text}]}>{tr('editGame.platformLabel')}</Text>
-                    <SelectMenu
-                        label={form.platform ?? tr('editGame.platformDefault')}
-                        options={PLATFORMS.map(p => ({label: isLocal && p === "Other" ? tr("screens.localMode.otherPlatform") : p, value: p}))}
-                        selected={form.platform}
-                        onSelect={value => {
-                            // Platforma postavlja i tip napretka
-                            setForm(prev => ({
-                                ...prev,
-                                platform: value,
-                                progress_mode: Object.hasOwn(PLATFORM_PROGRESS_MODE, value) ? PLATFORM_PROGRESS_MODE[value] : undefined,
-                            }));
-                        }}
-                    />
-                </View>
-
-                <View style={{flexDirection: "row", alignItems: "center", gap: 8}}>
-                    <Text style={[styles.label, {color: t.text}]}>{tr('editGame.progressLabel')}</Text>
-                    <SelectMenu
-                        label={form.progress_mode ? progressModes.find(m => m.key === form.progress_mode)?.label : tr('editGame.progressDefault')}
-                        options={progressModes.map(m => ({label: m.label, value: m.key}))}
-                        selected={form.progress_mode}
-                        onSelect={value => patch('progress_mode', value)}
-                    />
-                </View>
-
-                <View style={{flexDirection: "row", alignItems: "center", gap: 8}}>
-                    <Text style={[styles.label, {color: t.text}]}>{tr('editGame.achievementsLabel')}</Text>
-                    <TextInput style={[styles.numInput, {
-                        color: t.text,
-                        backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
-                    }]}
-                               value={form.progress_value?.toString() ?? ''}
-                               onChangeText={v => {
-                                   if (/^\d*$/.test(v)) patch('progress_value', v === '' ? undefined : Number(v));
-                               }}
-                               keyboardType="numeric"
-                               placeholder={tr('editGame.achievementPlaceholder')}
-                               placeholderTextColor={t.secondaryText}
-                               maxLength={4}/>
-                    <Text style={{color: t.secondaryText, fontSize: 18}}>/</Text>
-                    <TextInput style={[styles.numInput, {
-                        color: t.text,
-                        backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
-                    }]}
-                               value={form.progress_total?.toString() ?? ''}
-                               onChangeText={v => {
-                                   if (/^\d*$/.test(v)) patch('progress_total', v === '' ? undefined : Number(v));
-                               }}
-                               keyboardType="numeric"
-                               placeholder={tr('editGame.achievementPlaceholder')}
-                               placeholderTextColor={t.secondaryText}
-                               maxLength={4}/>
-                </View>
-
-                <View style={{flexDirection: "row", alignItems: "center", gap: 8}}>
-                    <Text style={[styles.label, {color: t.text}]}>{tr('editGame.playtimeLabel')}</Text>
-                    <TextInput style={[styles.input, {
-                        color: t.text,
-                        backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
-                    }]}
-                               value={form.play_time?.toString() ?? ''}
-                               onChangeText={v => patch('play_time', v === '' ? undefined : parseInt(v))}
-                               keyboardType="number-pad"
-                               placeholder={tr('editGame.playtimePlaceholder')}
-                               placeholderTextColor={t.secondaryText}/>
-                </View>
-
-                <View style={{flexDirection: "row", alignItems: "center", gap: 8}}>
+                <View {...fields.row("status")} style={styles.row}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.statusLabel')}</Text>
                     <SelectMenu
                         label={form.status ? STATUS_CONFIG[form.status].label : tr('editGame.statusDefault')}
                         options={GAME_STATUSES.map(status => ({label: STATUS_CONFIG[status].label, value: status}))}
                         selected={form.status}
-                        onSelect={value => setForm(prev => ({
-                            ...prev,
-                            status: value as Game['status'],
-                            start_date: automaticStart
-                                ? startDateForStatus(prev.status, value, prev.start_date)
-                                : prev.start_date,
-                            end_date: endDateForStatus(value, prev.end_date),
-                        }))}
+                        onSelect={value => fields.changeStatus(value as NonNullable<Game["status"]>)}
                     />
                 </View>
-
+                {fields.error("status")}
+                {(["start_date", "end_date"] as const).map(key => {
+                    const label = tr(key === "start_date" ? "editGame.startDateLabel" : "editGame.endDateLabel");
+                    return <View key={key} {...fields.row(key)} style={styles.row}>
+                        <Text style={[styles.label, {color: t.text}]}>{label}</Text>
+                        <View style={styles.controls}>
+                            {fields.dateInput(key, label)}
+                        </View>
+                    </View>;
+                })}
+                {fields.error("end_date")}
+                <View {...fields.row("platform")} style={styles.row}>
+                    <Text style={[styles.label, {color: t.text}]}>{tr('editGame.platformLabel')}</Text>
+                    <SelectMenu
+                        label={form.platform ?? tr('editGame.platformDefault')}
+                        options={PLATFORMS.map(p => ({label: p, value: p}))}
+                        selected={form.platform}
+                        onSelect={value => fields.changeTracker(value)}
+                    />
+                </View>
+                {fields.error("platform")}
+                <View style={styles.row}>
+                    <Text style={[styles.label, {color: t.text}]}>{tr('editGame.progressLabel')}</Text>
+                    <SelectMenu
+                        label={form.progress_mode ? progressModes.find(m => m.key === form.progress_mode)?.label : tr('editGame.progressDefault')}
+                        options={progressModes.map(m => ({label: m.label, value: m.key}))}
+                        selected={form.progress_mode}
+                        onSelect={value => fields.changeTracker(form.platform, value as ProgressModeKey)}
+                    />
+                </View>
+                <View {...fields.row("progress")} style={styles.row}>
+                    <Text style={[styles.label, {color: t.text}]}>{tr('editGame.achievementsLabel')}</Text>
+                    <View style={styles.controls}>
+                        <TextInput {...fields.input("progress")} accessibilityLabel={tr("editGame.achievementsLabel")} editable={!saving} style={[styles.numInput, {
+                            color: t.text,
+                            backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
+                        }]}
+                                   value={form.progress_value?.toString() ?? ''}
+                                   onChangeText={v => {
+                                       if (/^\d*$/.test(v)) patch('progress_value', v === '' ? undefined : Number(v));
+                                   }}
+                                   keyboardType="number-pad"
+                                   placeholder={tr('editGame.achievementPlaceholder')}
+                                   placeholderTextColor={t.secondaryText}
+                                   maxLength={4}/>
+                        <Text style={{color: t.secondaryText, fontSize: 18}}>/</Text>
+                        <TextInput {...fields.input("total")} accessibilityLabel={tr("ui.total")} editable={!saving} style={[styles.numInput, {
+                            color: t.text,
+                            backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
+                        }]}
+                                   value={form.progress_total?.toString() ?? ''}
+                                   onChangeText={v => {
+                                       if (/^\d*$/.test(v)) patch('progress_total', v === '' ? undefined : Number(v));
+                                   }}
+                                   keyboardType="number-pad"
+                                   placeholder={tr('editGame.achievementPlaceholder')}
+                                   placeholderTextColor={t.secondaryText}
+                                   maxLength={4}/>
+                    </View>
+                </View>
+                {fields.error("progress")}
+                <View {...fields.row("play_time")} style={styles.row}>
+                    <Text style={[styles.label, {color: t.text}]}>{tr('editGame.playtimeLabel')}</Text>
+                    <View style={styles.hours}>
+                        <TextInput {...fields.input("play_time")} accessibilityLabel={tr("editGame.playtimeLabel")} editable={!saving} style={[styles.input, {
+                            color: t.text,
+                            backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
+                        }]}
+                                   value={fields.hours}
+                                   onChangeText={fields.changeHours}
+                                   keyboardType="decimal-pad" returnKeyType="done"
+                                   placeholder={tr('editGame.playtimePlaceholder')}
+                                   placeholderTextColor={t.secondaryText}/>
+                        {fields.hourShortcuts(saving)}
+                    </View>
+                </View>
+                {fields.error("play_time")}
                 {isLocal && <LocalGamePhotos changes={photos} onChange={setPhotos} picking={picking}
                                                setPicking={setPicking} saving={saving}/>}
-
                 {!manual && (
                     <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}}>
                         <Text style={[styles.label, {color: t.text}]}>{tr('addGame.includeDescription')}</Text>
@@ -323,15 +257,14 @@ export default function AddGameModal() {
                         />
                     </View>
                 )}
-
-                <View style={{flexDirection: 'column', gap: 6, paddingVertical: 8}}>
+                {groups.length > 0 && <View style={{flexDirection: 'column', gap: 6, paddingVertical: 8}}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('addGame.groupsSection')}</Text>
                     <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>
                         {groups.map(group => {
                             const selected = selectedGroupIds.includes(group.id);
                             return (
                                 <Pressable
-                                    key={group.id}
+                                    key={group.id} accessibilityRole="button" accessibilityState={{selected}}
                                     onPress={() => {
                                         setSelectedGroupIds(prev =>
                                             prev.includes(group.id)
@@ -341,6 +274,7 @@ export default function AddGameModal() {
                                     }}
                                     style={{
                                         flexDirection: 'row',
+                                        maxWidth: '100%',
                                         alignItems: 'center',
                                         gap: 4,
                                         paddingHorizontal: 12,
@@ -349,7 +283,7 @@ export default function AddGameModal() {
                                         backgroundColor: selected ? t.accent : (theme === 'dark' ? '#2C2C2E' : '#E5E5EA'),
                                     }}
                                 >
-                                    <Text style={{color: selected ? '#fff' : t.text, fontSize: 13, fontWeight: '600'}}>
+                                    <Text style={{flexShrink: 1, color: selected ? '#fff' : t.text, fontSize: 13, fontWeight: '600'}}>
                                         {group.name}
                                     </Text>
                                     {selected && (
@@ -359,10 +293,9 @@ export default function AddGameModal() {
                             );
                         })}
                     </View>
-                </View>
-
+                </View>}
                 <Text style={[styles.label, {color: t.text}]}>{tr('editGame.notesLabel')}</Text>
-                <TextInput style={[styles.notesInput, {
+                <TextInput {...fields.row("notes")} {...fields.input("notes")} accessibilityLabel={tr("editGame.notesLabel")} editable={!saving} style={[styles.notesInput, {
                     color: t.text,
                     backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
                 }]}
@@ -373,16 +306,10 @@ export default function AddGameModal() {
                            placeholder={tr('editGame.notesPlaceholder')}
                            placeholderTextColor={t.secondaryText}
                            textAlignVertical="top"/>
-
                 <Pressable
-                    onPress={() => {
-                        handleAdd();
-                        if (Platform.OS === 'ios') {
-                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                        }
-                    }}
+                    onPress={handleAdd}
                     disabled={saving || picking}
-                    accessibilityLabel={tr('addGame.addButton')}
+                    accessibilityRole="button" accessibilityLabel={tr('addGame.addButton')}
                     style={[styles.saveButton, {backgroundColor: t.accent}]}
                 >
                     {saving ? <ActivityIndicator color="#fff"/> :
@@ -392,53 +319,3 @@ export default function AddGameModal() {
         </ScrollView>
     );
 }
-
-const styles = StyleSheet.create({
-    card: {
-        borderRadius: 12,
-        overflow: 'hidden',
-        marginBottom: 12,
-        borderWidth: StyleSheet.hairlineWidth,
-        shadowColor: '#000',
-        shadowOpacity: 0.08,
-        shadowRadius: 8,
-        shadowOffset: {width: 0, height: 3},
-        elevation: 2,
-    },
-    section: {
-        marginHorizontal: 16,
-        marginTop: 10,
-        gap: 8,
-    },
-    label: {
-        fontSize: 18,
-        fontWeight: '700',
-    },
-    input: {
-        borderRadius: 10,
-        padding: 12,
-        fontSize: 16,
-        flex: 1,
-    },
-    numInput: {
-        borderRadius: 10,
-        padding: 12,
-        fontSize: 16,
-        minWidth: 60,
-        maxWidth: 80,
-        textAlign: 'center',
-    },
-    notesInput: {
-        borderRadius: 10,
-        padding: 12,
-        fontSize: 15,
-        minHeight: 100,
-    },
-    saveButton: {
-        margin: 16,
-        padding: 16,
-        borderRadius: 24,
-        alignItems: 'center',
-        marginBottom: 32,
-    },
-});

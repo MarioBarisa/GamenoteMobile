@@ -25,7 +25,7 @@ interface Props {
 }
 
 export default memo(function GameCardCompact({ game, tab, width, onDelete }: Props) {
-  const {t: tr} = useTranslation();
+  const {t: tr, i18n} = useTranslation();
   const { theme } = useTheme()
   const t = colors[theme]
   const cardRef = useRef<ViewInstance>(null);
@@ -75,6 +75,7 @@ export default memo(function GameCardCompact({ game, tab, width, onDelete }: Pro
 
   const {isLocal, imageUrl, platformStyle, trackers} = useGamePresentation();
   const platform = platformStyle(game.platform);
+  const status = game.status && STATUS_CONFIG[game.status];
   const imageUri = useLocalPoster(isLocal ? game : null) || imageUrl(game.image_url) || imageUrl(game.background_image);
 
   const pct = achievementPercent(game.progress_value, game.progress_total);
@@ -85,7 +86,9 @@ export default memo(function GameCardCompact({ game, tab, width, onDelete }: Pro
 
   return (
       <>
-      <Pressable ref={cardRef} onPress={handlePress} onLongPress={handleContextMenu} accessibilityLabel={tr('gameCard.openA11y', {title: game.title})} style={({pressed})=>[{opacity: pressed ? 0.8 : 1}]}>
+      <Pressable ref={cardRef} onPress={handlePress} onLongPress={handleContextMenu} accessibilityRole="button"
+          accessibilityLabel={[tr('gameCard.openA11y', {title: game.title}), platform?.label,
+              game.rating ? game.rating + "/5" : "", hasProgress ? pct + "%" : ""].filter(Boolean).join(", ")} style={({pressed})=>[{opacity: pressed ? 0.8 : 1}]}>
             <View style={[
               styles.card,
               {width, backgroundColor: t.card, borderColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'},
@@ -108,13 +111,11 @@ export default memo(function GameCardCompact({ game, tab, width, onDelete }: Pro
                 </Text>
 
                 <View style={styles.infoRow}>
-                  {game.status && STATUS_CONFIG[game.status] ? (
-                    <View style={[styles.badge, {backgroundColor: STATUS_CONFIG[game.status].bg, marginRight: 6, flexShrink: 1}]}>
-                      <Text style={[styles.badgeText, {color: STATUS_CONFIG[game.status].text}]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
-                        {STATUS_CONFIG[game.status].label}
-                      </Text>
-                    </View>
-                  ) : null}
+                  <View style={[styles.badge, {backgroundColor: status?.bg, marginRight: 6, flexShrink: 1}]}>
+                    <Text style={[styles.badgeText, {color: status?.text}]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
+                      {status?.label ?? " "}
+                    </Text>
+                  </View>
 
                   {typeof game.rating === 'number' ? (
                     <View style={styles.ratingRow}>
@@ -130,15 +131,13 @@ export default memo(function GameCardCompact({ game, tab, width, onDelete }: Pro
                   ) : null}
                 </View>
 
-                {platform ? (
-                  <View style={[styles.platformBadge, {backgroundColor: theme === 'dark' ? '#2C2C2E' : '#F2F2F7'}]}>
-                    <Text style={[styles.platformText, {color: platform.text}]} numberOfLines={1} ellipsizeMode="tail">
-                      {typeof game.play_time === 'number'
-                        ? `${game.play_time}h via ${platform.label}`
-                        : `via ${platform.label}`}
-                    </Text>
-                  </View>
-                ) : null}
+                <View style={[styles.platformBadge, platform && {backgroundColor: theme === 'dark' ? '#2C2C2E' : '#F2F2F7'}]}>
+                  <Text style={[styles.platformText, {color: platform?.text}]} numberOfLines={1} ellipsizeMode="tail">
+                    {!platform ? " " : typeof game.play_time === 'number'
+                      ? `${game.play_time.toLocaleString(i18n.language)} h · ${platform.label}`
+                      : `via ${platform.label}`}
+                  </Text>
+                </View>
 
                 <View style={styles.progressSection}>
                   <View style={[styles.progressTrack, {backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'}]}>
@@ -155,11 +154,11 @@ export default memo(function GameCardCompact({ game, tab, width, onDelete }: Pro
                   </View>
                   <View style={styles.progressLabels}>
                     {hasProgress ? (
-                        <Text style={[styles.progressLabel, {color: t.text}]}>
+                        <Text numberOfLines={1} style={[styles.progressLabel, {color: t.text}]}>
                       {Math.min(game.progress_value!, game.progress_total!)}/{game.progress_total}
                     </Text>
                     ) : (
-                        <Text style={[styles.progressLabel, {color: t.secondaryText}]}>
+                        <Text numberOfLines={1} style={[styles.progressLabel, {color: t.secondaryText}]}>
                         {tr('gameDetails.noProgress')}
                     </Text>
                     )}
@@ -300,6 +299,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   progressLabel: {
+    flexShrink: 1,
     fontSize: 9,
     fontWeight: '600',
   },

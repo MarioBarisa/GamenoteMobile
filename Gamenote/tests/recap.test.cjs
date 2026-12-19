@@ -18,7 +18,7 @@ function load(name, imports = {}) {
 }
 
 const {localRecap, localAvailability} = load("local");
-const {activeRecapYear, chapters, recapSurprises} = load("model");
+const {recapPeriod, chapters, recapSurprises} = load("model");
 const {editionKey, fetchRecap} = load("source");
 const {fitCardText, highlight, platformHours, palette, publicRecapLabel} = load("style");
 const year = 2026;
@@ -51,7 +51,14 @@ test("Zagrebačka ponoć i kraj razdoblja podataka", () => {
     for (const [instant, result] of [
         ["2026-12-14T22:59:59Z", null], ["2026-12-14T23:00:00Z", year],
         ["2026-12-31T23:00:00Z", year], ["2027-01-01T22:59:59Z", year], ["2027-01-01T23:00:00Z", null],
-    ]) assert.equal(activeRecapYear(new Date(instant)), result);
+    ]) {
+        const now = new Date(instant);
+        assert.deepEqual(recapPeriod(now), {year: result, preview: false});
+        assert.deepEqual(recapPeriod(now, true), {
+            year: result ?? (instant.startsWith("2027") ? 2027 : year),
+            preview: result === null,
+        });
+    }
     assert.equal(localAvailability([{created_at: "2025-12-31T23:00:00Z"}], year), true);
     assert.equal(localAvailability([{created_at: "2026-12-14T23:00:00Z", start_date: "2026-12-15"}], year), false);
     assert.equal(localRecap([], year), null);
@@ -429,4 +436,61 @@ test("IGDB spaja uređaje i sprječava ponavljanje bez miješanja s RAWG i ručn
     }
     const duplicate = localRecap([{...pc, metacriticScore: 65, rating: 5}, {...ps, play_time: 12}], year);
     assert.deepEqual(recapSurprises(duplicate.surprises).map(story => story.kind), ["gem"]);
+});
+
+test("Local Recap uses allowed catalog art and prefers a stored poster without a network request", () => {
+    const jsx = (type, props) => ({type, props});
+    const posters = new Set();
+    let poster;
+    const {Games} = load("Games.tsx", {
+        "react/jsx-runtime": {jsx, jsxs: jsx}, react: {useState: () => [undefined, () => {}]},
+        "expo-image": {Image: "image"}, "expo-symbols": {}, "react-native": {StyleSheet: {}},
+        "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
+        "react-native-reanimated": {useAnimatedStyle: () => ({})}, "react-native-svg": {}, "expo-router": {},
+        "@/hooks/useLocalScreenshots": {useLocalPoster: () => poster}, "@/hooks/useUserGames": {},
+        "@/services/localData": {getLocalState: () => ({posters}), localImageUrl: url => url?.startsWith("https://images.igdb.com/") ? url : undefined},
+        "@/services/recap/model": load("model"), "@/services/recap/style": load("style"),
+        "./Logo": {}, "./Arcade": {useProgress: () => ({})},
+    });
+    function cover(image) {
+        const review = localRecap([{db_id: "local-key", title: "Game", start_date: "2026-03-01", image_url: image}], year);
+        const tree = Games({review, colors: {ink: []}, reduced: true, local: true, page: "start"});
+        const component = tree.props.children[0].props.children[0];
+        return component.type(component.props).props.children[0]?.props?.source.uri;
+    }
+    const url = "https://images.igdb.com/cover.jpg";
+    assert.equal(cover(url), url);
+    assert.equal(cover("https://api.gamenote.eu/image"), undefined);
+    posters.add("local-key");
+    assert.equal(cover(url), undefined);
+    poster = "file:///cache/poster.jpg";
+    assert.equal(cover(url), poster);
+});
+
+test("Collectible export falls back to local-safe URLs only for missing posters", async () => {
+    const requests = [], writes = [];
+    const url = "https://images.igdb.com/game.jpg";
+    class File {
+        static async downloadFileAsync(value) { requests.push(value); }
+        async write(value) { writes.push(value); }
+    }
+    const image = {width: 404, height: 396, release() {}, saveAsync: async () => ({base64: "test", uri: "file:///cache/art.jpg"})};
+    const context = {crop() {return this;}, resize() {return this;}, renderAsync: async () => image, release() {}};
+    const poster = new Uint8Array([1, 2]);
+    const {cardImage} = load("png", {
+        "expo-file-system": {File, Paths: {cache: ""}},
+        "expo-image-manipulator": {ImageManipulator: {manipulate: () => context}, SaveFormat: {}},
+        "react-native": {PixelRatio: {get: () => 3}},
+        "@/services/localData": {localUuid: () => "id", localImageUrl: value => value === url ? value : undefined,
+            readLocalPoster: async id => id === "stored" ? poster : undefined},
+        "@/services/localPhotos": {removeCachedPhoto() {}},
+    });
+    assert.equal(await cardImage("poster", "stored", true, signal, url), "data:image/jpeg;base64,test");
+    assert.deepEqual(writes, [poster]);
+    assert.deepEqual(requests, []);
+    assert.equal(await cardImage("poster", "missing", true, signal, url), "data:image/jpeg;base64,test");
+    assert.equal(await cardImage("poster", "missing", true, signal, "https://gamenote.eu/private"), undefined);
+    assert.equal(await cardImage("avatar", "missing", true, signal, url), undefined);
+    await assert.rejects(cardImage("poster", "missing", true, AbortSignal.abort(), url), {name: "AbortError"});
+    assert.deepEqual(requests, [url]);
 });

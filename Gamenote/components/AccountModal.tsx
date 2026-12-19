@@ -1,6 +1,7 @@
+import {SymbolView} from "expo-symbols";
 import type {ComponentPropsWithRef, ReactNode} from "react";
 import {screenContent} from "@/constants/layout";
-import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, type TextInputProps} from "react-native";
+import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput} from "react-native";
 import {useTheme} from "@/context/theme";
 import PasswordInput from "@/components/PasswordInput";
 
@@ -33,7 +34,7 @@ export function ModalText({children, error = false}: {children: ReactNode; error
     );
 }
 
-export function ModalInput(props: TextInputProps) {
+export function ModalInput(props: ComponentPropsWithRef<typeof TextInput>) {
     const {themeColors} = useTheme();
     const Input = props.secureTextEntry ? PasswordInput : TextInput;
     return <Input placeholderTextColor={themeColors.secondaryText}
@@ -41,8 +42,9 @@ export function ModalInput(props: TextInputProps) {
                   {...props}/>;
 }
 
-export function ModalButton({label, onPress, disabled, busy, secondary, destructive}: {
+export function ModalButton({copyState, label, onPress, disabled, busy, secondary, destructive}: {
     label: string;
+    copyState?: boolean;
     onPress: () => void;
     disabled?: boolean;
     busy?: boolean;
@@ -55,10 +57,12 @@ export function ModalButton({label, onPress, disabled, busy, secondary, destruct
         <Pressable accessibilityRole="button" accessibilityLabel={label}
                    accessibilityState={{disabled: Boolean(disabled || busy), busy: Boolean(busy)}}
                    onPress={onPress} disabled={disabled || busy}
-                   style={({pressed}) => [styles.button, {
+                   style={({pressed}) => [styles.button, {flexDirection: "row", gap: 8,
                        backgroundColor: secondary ? themeColors.background : foreground,
                        opacity: disabled ? 0.45 : pressed ? 0.65 : 1,
                    }]}>
+            {copyState !== undefined && <SymbolView name={copyState ? "checkmark" : "document.on.document"}
+                tintColor={secondary ? foreground : "white"} size={18}/>}
             {busy ? <ActivityIndicator color={secondary ? foreground : "white"}/> :
                 <Text style={{fontSize: 16, fontWeight: "700", color: secondary ? foreground : "white"}}>{label}</Text>}
         </Pressable>

@@ -96,6 +96,10 @@ export async function addGameToGroup({ user_id, group_id, game_id }: { user_id: 
     .insert([{ user_id, group_id, game_id }])
     .select()
     .single()
+  if (error?.code === "23505") {
+    const existing = await supabase.from('game_groups').select().match({user_id, group_id, game_id}).single()
+    if (!existing.error) return existing.data
+  }
   if (error) throw error
   return data
 }

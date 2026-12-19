@@ -54,11 +54,13 @@ export function supabaseRowToGame(row: any): Game {
     image_url: row.image_url ?? undefined,
     background_image: row.background_image ?? undefined,
     screenshot_urls: parseStringArray(row.screenshot_urls),
-    play_time: row.play_time ?? 0,
-    start_date: row.start_date ? new Date(row.start_date).toISOString() : undefined,
-    end_date: row.end_date ? new Date(row.end_date).toISOString() : undefined,
-    progress_value: row.progress_value ?? 0,
-    progress_total: row.progress_total ?? 100,
+    play_time: row.play_time ?? undefined,
+    start_date: row.start_date?.trim() || undefined,
+    end_date: row.end_date?.trim() || undefined,
+    progress_value: row.progress_value ?? undefined,
+    progress_total: row.progress_total ?? undefined,
+    progress_unit: row.progress_unit ?? undefined,
+    progress_source: row.progress_source ?? undefined,
     progress_mode: row.progress_mode ?? undefined,
   };
 }
@@ -78,6 +80,8 @@ const GAME_TO_DB: Record<string, string> = {
   end_date: 'end_date',
   progress_value: 'progress_value',
   progress_total: 'progress_total',
+  progress_unit: 'progress_unit',
+  progress_source: 'progress_source',
   progress_mode: 'progress_mode',
   notes: 'notes',
   publisher: 'publisher',
@@ -95,6 +99,8 @@ export function partialGameToSupabaseRow(updates: Partial<Game>): Record<string,
     if (dbKey) {
       if (dbKey === 'screenshot_urls') {
         row[dbKey] = value ? JSON.stringify(value) : null;
+      } else if (dbKey === "start_date" || dbKey === "end_date") {
+        row[dbKey] = typeof value === "string" && value.trim() ? value : null;
       } else {
         row[dbKey] = value ?? null;
       }
@@ -128,16 +134,18 @@ export function gameToSupabaseRow(game: Partial<Game> & { user_id: string }) {
     series_games: game.series ? JSON.stringify(game.series) : null,
     notes: game.notes ?? null,
     play_time: game.play_time ?? 0,
-    start_date: game.start_date ?? null,
-    end_date: game.end_date ?? null,
-    progress_value: game.progress_value ?? 0,
-    progress_total: game.progress_total ?? 100,
+    start_date: game.start_date || null,
+    end_date: game.end_date || null,
+    progress_value: game.progress_value ?? null,
+    progress_total: game.progress_total ?? null,
+    progress_unit: game.progress_unit ?? null,
+    progress_source: game.progress_source ?? null,
     progress_mode: game.progress_mode ?? null,
   };
 }
 
 
-const WEB_GAME_COLUMNS = 'id,title,platform,status,currently_playing,rating,notes,genre,genres_list,publisher,play_time,start_date,end_date,created_at,image_url,background_image,progress_mode,progress_value,progress_total,progress_source,achievement_percent';
+const WEB_GAME_COLUMNS = 'id,title,platform,status,currently_playing,rating,notes,genre,genres_list,publisher,play_time,start_date,end_date,created_at,image_url,background_image,progress_mode,progress_value,progress_total,progress_source,progress_unit,achievement_percent';
 export const USER_GAME_COLUMNS = `${WEB_GAME_COLUMNS},game_api_id,catalog_id,metacritic_score,esrb_rating,release_date,website_url,description,screenshot_urls,series_games` as const;
 
 export async function fetchUserRows(database: typeof import("@/services/supabase").supabase, userId: string, signal: AbortSignal): Promise<Game[]> {

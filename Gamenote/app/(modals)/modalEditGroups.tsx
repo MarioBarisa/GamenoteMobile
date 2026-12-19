@@ -1,12 +1,14 @@
+import {useFormSave, useMembershipChanges, saveError} from "@/hooks/useFormSave";
 import {useLocalMode} from "@/context/localMode";
 import {screenContent} from "@/constants/layout";
 import {useTheme} from "@/context/theme";
-import {useLocalSearchParams, useRouter} from "expo-router";
-import {Alert, Platform, Pressable, FlatList, StyleSheet, Text, TextInput, View} from "react-native";
+import {useLocalSearchParams} from "expo-router";
+import {ActivityIndicator, Alert, Platform, Pressable, FlatList, StyleSheet, Text, TextInput, View} from "react-native";
+import type {Game} from "@/common/Game";
 import {Group} from "@/common/groups";
 import {SymbolView} from "expo-symbols";
 import * as Haptics from "expo-haptics";
-import {useState} from "react";
+import {type ComponentRef, useRef, useState} from "react";
 import {useGroups} from "@/context/GroupsContext";
 import {useUserGames} from "@/hooks/useUserGames";
 import {useTranslation} from "react-i18next";
@@ -16,7 +18,6 @@ import SelectMenu from "@/components/SelectMenu";
 export default function ModalEditGroups() {
     const {t: tr} = useTranslation();
     const {theme, themeColors: t} = useTheme()
-    const router = useRouter();
 
     const params = useLocalSearchParams<{ group?: string }>();
     const groupParam = params.group;
@@ -39,33 +40,45 @@ export default function ModalEditGroups() {
         created_at: original.created_at,
     });
 
-    const {addGameToGroup, removeGameFromGroup, getGamesInGroup, updateGroup, removeGroup, refreshGroups} = useGroups();
+    const {addGameToGroup, removeGameFromGroup, getGamesInGroup, updateGroup, removeGroup} = useGroups();
     const gamesInGroup: string[] = group ? getGamesInGroup(group.id) : [];
     const {games: allGames} = useUserGames();
     const {activeSource} = useLocalMode();
 
+    const {add, remove, isSelected, toggle} = useMembershipChanges(gamesInGroup);
+    const save = useFormSave(form.name !== original.name || form.type !== original.type ||
+        (form.rating ?? null) !== (original.rating ?? null) || !!add.length || !!remove.length);
+    const list = useRef<FlatList<Game>>(null);
+    const nameInput = useRef<ComponentRef<typeof TextInput>>(null);
+    const [attempted, setAttempted] = useState(false);
     function storageError(error: unknown) {
-        if (activeSource === "cloud") throw error;
-        Alert.alert(tr("screens.localMode.storageError"));
+        save.unlock();
+        Alert.alert(tr("editGame.errorTitle"), tr(saveError(error, activeSource === "local")));
     }
 
     const [showAll, setShowAll] = useState(false);
     const visibleGames = showAll ? allGames : allGames.slice(0, 5);
 
     const handleSave = async () => {
-        if (Platform.OS === 'ios') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-        const updated = {...original, ...form};
-        try {
-            await updateGroup(original.id, updated);
-            await refreshGroups();
-        } catch (error) {
-            storageError(error);
+        setAttempted(true);
+        if (!form.name?.trim()) {
+            list.current?.scrollToOffset({offset: 0, animated: false});
+            nameInput.current?.focus();
             return;
         }
-        Alert.alert(tr('editGroup.savedTitle'), tr('editGroup.savedMsg', {name: updated.name}), [
-            {text: 'OK', onPress: () => router.back()}
-        ]);
-    }
+        if (!save.begin()) return;
+        const local = activeSource === "local";
+        try {
+            await updateGroup(original.id, {name: form.name.trim(), type: form.type, rating: form.rating ?? null},
+                local ? {add, remove} : undefined);
+            await save.finish(local ? [] : [
+                ...remove.map(id => () => removeGameFromGroup(id, original.id)),
+                ...add.map(id => () => addGameToGroup(id, original.id)),
+            ]);
+        } catch (error) {
+            storageError(error);
+        }
+    };
 
     const handleDelete = () => {
         Alert.alert(
@@ -78,8 +91,9 @@ export default function ModalEditGroups() {
                     style: 'destructive',
                     onPress: async () => {
                         try {
+                            if (!save.begin()) return;
                             await removeGroup(original.id);
-                            router.back();
+                            save.close(false);
                         } catch (error) {
                             storageError(error);
                         }
@@ -97,7 +111,7 @@ export default function ModalEditGroups() {
         return <Text style={{color: t.text, padding: 16}}>{tr('editGroup.notFound')}</Text>;
     } else {
         return (
-            <FlatList
+            <FlatList ref={list} pointerEvents={save.saving ? "none" : "auto"} keyboardDismissMode="interactive"
                 contentContainerStyle={[screenContent.form, {padding: 8}]}
                 style={{backgroundColor: t.backgroundModal}}
                 contentInsetAdjustmentBehavior="automatic"
@@ -108,10 +122,11 @@ export default function ModalEditGroups() {
                 keyExtractor={game => game.db_id ?? game.game_id}
                 ListHeaderComponent={
                     <View style={styles.section}>
+                        {attempted && !form.name?.trim() && <Text accessibilityRole="alert" style={{color: t.destructive}}>{tr("addGroup.nameMissingMsg")}</Text>}
                         <View style={{flexDirection: 'column', gap: 8, paddingVertical: 8}}>
                             <View style={{flexDirection: 'row', gap: 8, paddingVertical: 8}}>
                                 <Text style={[styles.label, {color: t.text, paddingTop: 8}]}>{tr('editGroup.nameLabel')}</Text>
-                                <TextInput style={[styles.titleInput, {
+                                <TextInput ref={nameInput} editable={!save.saving} style={[styles.titleInput, {
                                     flex: 1,
                                     color: t.text,
                                     backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
@@ -152,15 +167,12 @@ export default function ModalEditGroups() {
                     </View>
                 }
                 renderItem={({item: game}) => {
-                    const isInGroup = gamesInGroup.includes(game.db_id ?? game.game_id);
+                    const id = game.db_id ?? game.game_id;
+                    const isInGroup = isSelected(id);
                     return (
                         <Pressable
                             onPress={() => {
-                                if (isInGroup) {
-                                    removeGameFromGroup(game.db_id ?? game.game_id, group.id).catch(storageError);
-                                } else {
-                                    addGameToGroup(game.db_id ?? game.game_id, group.id).catch(storageError);
-                                }
+                                toggle(id);
                                 if (Platform.OS === 'ios') {
                                     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                                 }
@@ -178,7 +190,7 @@ export default function ModalEditGroups() {
                             }]}
                         >
                             <Text
-                                style={[{fontSize: 14, fontWeight: "bold", color: t.text}]}>{game.title}</Text>
+                                style={[{flexShrink: 1, fontSize: 14, fontWeight: "bold", color: t.text}]}>{game.title}{game.platform ? " · " + game.platform : ""}</Text>
                             {isInGroup && <SymbolView name="checkmark" style={{width: 20, height: 20}}
                                                       tintColor={t.accent}/>}
                         </Pressable>
@@ -191,26 +203,21 @@ export default function ModalEditGroups() {
                                 onPress={() => setShowAll(prev => !prev)}
                                 style={{paddingVertical: 10, alignItems: 'center'}}
                             >
-                                <Text style={{color: t.accent, fontSize: 14, fontWeight: '600'}}>
+                                <Text style={{color: t.accent, flexShrink: 1, fontSize: 14, fontWeight: '600'}}>
                                     {showAll ? tr('editGroup.showLess') : tr('editGroup.showMore', {count: allGames.length - 5})}
                                 </Text>
                             </Pressable>
                         )}
                         <Pressable
-                            onPress={() => {
-                                handleSave();
-                                if (Platform.OS === 'ios') {
-                                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                                }
-                            }}
+                            disabled={save.saving} onPress={handleSave}
                             accessibilityLabel={tr('editGroup.saveA11y')}
                             style={[styles.saveButton, {backgroundColor: t.accent}]}
                         >
-                            <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('editGroup.saveLabel')}</Text>
+                            {save.saving ? <ActivityIndicator color="#fff"/> : <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('editGroup.saveLabel')}</Text>}
                         </Pressable>
 
                         <Pressable
-                            onPress={handleDelete}
+                            disabled={save.saving} onPress={handleDelete}
                             accessibilityLabel={tr('editGroup.deleteA11y')}
                             style={[styles.saveButton, {backgroundColor: t.destructive}]}
                         >

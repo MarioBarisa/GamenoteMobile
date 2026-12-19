@@ -22,7 +22,7 @@ function dates(game: LocalGame, year: number) {
     const created = game.created_at ? Date.parse(game.created_at) : NaN;
     const added = created >= Date.UTC(year - 1, 11, 31, 23) && created < Date.UTC(year, 11, 14, 23);
     const started = inSeason(start);
-    const finished = game.status === "completed" && inSeason(end) && end >= start;
+    const finished = game.status === "completed" && inSeason(end) && end.slice(0, 10) >= start.slice(0, 10);
     return {start, end, created, added, started, finished};
 }
 

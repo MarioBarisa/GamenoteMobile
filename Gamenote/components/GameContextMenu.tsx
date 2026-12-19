@@ -1,3 +1,4 @@
+import {useReducedMotion} from "react-native-reanimated";
 import {modalOrientations} from "@/constants/layout";
 import {useEffect, useState} from "react";
 import {Animated, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View} from "react-native";
@@ -33,6 +34,7 @@ export default function GameContextMenu({imageUri, anchor, visible, onClose, onD
     const insets = useSafeAreaInsets();
     const {width: screenWidth, height: screenHeight} = useWindowDimensions();
 
+    const reduced = useReducedMotion();
     const [pending, setPending] = useState<"edit" | "delete" | null>(null);
     const [scale] = useState(() => new Animated.Value(0.94));
     const [opacity] = useState(() => new Animated.Value(0));
@@ -40,13 +42,16 @@ export default function GameContextMenu({imageUri, anchor, visible, onClose, onD
     // Ulazna animacija prema gore
     useEffect(() => {
         if (!visible) return;
+        if (reduced) { scale.setValue(1); opacity.setValue(1); return; }
         scale.setValue(0.94);
         opacity.setValue(0);
-        Animated.parallel([
+        const animation = Animated.parallel([
             Animated.spring(scale, {toValue: 1, friction: 8, tension: 110, useNativeDriver: true}),
             Animated.timing(opacity, {toValue: 1, duration: 120, useNativeDriver: true}),
-        ]).start();
-    }, [visible, opacity, scale]);
+        ]);
+        animation.start();
+        return () => animation.stop();
+    }, [visible, opacity, scale, reduced]);
 
     if (!anchor) return null;
 

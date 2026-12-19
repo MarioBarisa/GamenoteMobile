@@ -3,11 +3,12 @@ import {SymbolView} from "expo-symbols";
 import {useLocalMode} from "@/context/localMode";
 import {useTheme} from "@/context/theme";
 import {router, Stack} from "expo-router";
-import {useNavigationTheme} from "@/constants/navigationTheme";
+import {useGameDetailsOptions, useNavigationTheme} from "@/constants/navigationTheme";
 import {useTranslation} from "react-i18next";
 
 export default function HomeLayout() {
     const navTheme = useNavigationTheme();
+    const gameOptions = useGameDetailsOptions();
     const {t} = useTranslation();
     const {activeSource} = useLocalMode();
     const {themeColors} = useTheme();
@@ -26,7 +27,7 @@ export default function HomeLayout() {
           title: t("screens.homeTitle"),   // headerLargeTitle: true,
         }}
       />
-        <Stack.Screen name="details" />
+        <Stack.Screen name="details" options={gameOptions} />
     </Stack>
   );
 }
