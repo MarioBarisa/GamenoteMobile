@@ -40,7 +40,14 @@
     "total": "Total",
     "partialProfile": "Some profile changes were saved. Check the remaining fields.",
     "noSearch": "No results in your collection.",
-    "badName": "Enter a username."
+    "badName": "Enter a username.",
+    "conflict": "The same field changed while you were editing. Reopen the game and review the changes.",
+    "forgetIgdb": "Remove IGDB credentials",
+    "checkDatabase": "Check database",
+    "backupPrivacy": "The backup is unencrypted and may contain private notes and photos. Save it somewhere secure.",
+    "space": "There isn’t enough free space for the backup.",
+    "stale": "Refresh failed. Showing the last available data.",
+    "historyError": "Import succeeded, but search history couldn’t be cleared."
   },
   "recap": {
     "title": "Gamenote Recap",
@@ -176,9 +183,9 @@
     "library": "Games and groups",
     "all": "Games, groups and statistics",
     "username": "Public username",
-    "scopeHint": "Choose what people with your link can see.",
+    "scopeHint": "When sharing is on, anyone with the link can see your display name, username, profile picture and basic play stats. To stop sharing, select Private and save your changes.",
     "gamesCategory": "Games",
-    "statsCategory": "Statistics",
+    "statsCategory": "Detailed stats",
     "usernameHint": "Choose a public username for your link. Your display name stays separate.",
     "invalid": "Use 3–30 letters (a–z), numbers, underscores or hyphens. Start with a letter or number.",
     "reserved": "This username is reserved.",
@@ -207,7 +214,9 @@
     "open": "Open image {{index}}",
     "close": "Close gallery",
     "position": "Image {{index}} of {{count}}",
-    "retry": "Image failed to load. Tap to retry."
+    "retry": "Image failed to load. Tap to retry.",
+    "save": "Save image",
+    "saveError": "Unable to save image."
   },
   "tabs": {
     "home": "Home",
@@ -228,8 +237,8 @@
       "avatarImportError": "Could not download your profile photo. You can choose a photo in local mode settings.",
       "saveProfile": "Save profile",
       "deleteProfile": "Delete local profile",
-      "deleteProfileConfirmation": "Your name, profile picture, games, groups, platforms, trackers, and mirroring settings will be permanently removed from this device.",
-      "preferencesError": "Profile deleted, but library preferences could not be cleared.",
+      "deleteProfileConfirmation": "Your local profile, photos, games, groups, platforms, trackers, mirroring settings and IGDB credentials will be permanently removed from this device.",
+      "preferencesError": "Profile deleted. Check your settings and remove any remaining IGDB credentials.",
       "deleteProfileError": "Could not delete the local profile. Try again.",
       "editProfile": "Edit local profile",
       "localProfile": "Local profile",
@@ -319,6 +328,8 @@
     "manageAccountTitle": "Manage Account"
   },
   "home": {
+    "sample": "This is a sample Gamenote. To save your own games, open your local Gamenote or sign in.",
+    "openProfile": "Open profile",
     "totalGames": "Number of games",
     "playtime": "Total playtime",
     "completedGames": "Completed games",
@@ -326,14 +337,12 @@
     "allPlayed": "You have no paused or backlog games. GG!"
   },
   "favorites": {
-    "filterPlaying": "Playing",
-    "filterPaused": "Paused",
     "allGames": "All games",
     "sortLabel": "Sort games"
   },
   "search": {
     "placeholderMyGames": "Search my games",
-    "placeholderDB": "Search RAWG",
+    "placeholderDB": "Search IGDB",
     "title": "Search Gamenote",
     "filterA11y": "Switch search source",
     "filterTitle": "Your Gamenote",
@@ -344,7 +353,8 @@
     "rawgSearching": "Searching...",
     "loginRequired": "Please log in to search the Gamenote database.",
     "inLibrary": "In collection",
-    "viewInLibrary": "Game already added to Gamenote"
+    "viewInLibrary": "Game already added to Gamenote",
+    "hint": "Tap the bookmark at the top right to search IGDB."
   },
   "profile": {
     "confirmPasswordChangeTitle": "Confirm password change",
@@ -381,9 +391,9 @@
     "achGotyDesc": "Played 10+ games with MAX rating",
     "manageAccountA11y": "Manage account",
     "manageAccount": "Manage account",
-    "logoutA11y": "Log out",
-    "logout": "Log out.",
-    "logoutSuccess": "You have been successfully logged out.",
+    "logoutA11y": "Sign out on this device",
+    "logout": "Sign out",
+    "logoutSuccess": "Signed out on this device.",
     "demoBanner": "Log in to sync your games with the web app.",
     "demoPrompt": "Make a Gamenote account or log in.",
     "loginA11y": "Log in",
@@ -402,14 +412,17 @@
     "manageAccountPasswordConfirmLabel": "Confirm password",
     "manageAccountPasswordSaved": "Password updated!",
     "manageAccountDeleteLabel": "Delete account",
-    "manageAccountDeleteConfirmTitle": "Are you sure?",
-    "manageAccountDeleteConfirmMsg": "This action is permanent and cannot be undone. All your data will be deleted.",
+    "manageAccountDeleteConfirmMsg": "This permanently deletes your Gamenote account and its associated data. Your local Gamenote and mirrored copies stay on this device. Type DELETE to confirm.",
+    "deleteFailed": "Your account wasn’t deleted. Try again.",
+    "deleteUnknown": "We couldn’t confirm account deletion. Check whether you can sign in before trying again.",
+    "deleteCleanup": "Some account data couldn’t be removed from this device. Try again to finish cleanup.",
     "manageAccountDeleteSuccess": "Account deleted.",
     "manageAccountAvatarUrlLabel": "Profile picture URL",
     "manageAccountAvatarUrlPlaceholder": "Paste image URL here",
     "manageAccountAvatarSaved": "Profile picture updated!"
   },
   "groups": {
+    "loadError": "Could not load groups.",
     "title": "Groups",
     "addA11y": "Add new group",
     "empty": "You don't have any groups yet.",
@@ -422,7 +435,7 @@
     "gameCountFew": "games",
     "gameCountSingle": "game"
   },
-    "onboarding": {
+  "onboarding": {
     "localMode": {
       "title": "Set up IGDB",
       "credentialsDescription": "Register an app in the Twitch Developer Console and create a Client ID and Client Secret. They are encrypted on this device and used only to authenticate with Twitch and search the IGDB catalog.",
@@ -450,7 +463,6 @@
     "emailInvalid": "Enter a valid email address",
     "passwordRequired": "Password is required",
     "passwordLength": "Password must be at least 8 characters,\nwith a number or a mix of uppercase and lowercase letters",
-    "emailAlreadyExists": "An account with this email already exists.",
     "confirmRequired": "Password confirmation is required",
     "passwordsMismatch": "Passwords do not match",
     "errorTitle": "Registration failed",
@@ -466,12 +478,13 @@
     "passwordHelper": "Must be at least 8 characters with numbers or a mix of uppercase/lowercase letters!",
     "confirmLabel": "Confirm password:",
     "confirmPlaceholder": "Repeat password",
-    "termsPrefix": "I agree to the",
-    "termsLink": "Gamenote terms of service",
+    "termsPrefix": "I accept the",
+    "termsLink": "terms",
     "tosRequired": "You must accept the terms of service.",
-    "tosA11y": "Accept terms of service",
-    "privacyPrefix": "Read our",
-    "privacyLink": "Privacy Policy"
+    "tosA11y": "I accept the terms and privacy policy.",
+    "privacyLink": "Privacy Policy",
+    "andLink": "and",
+    "privacyInline": "privacy policy"
   },
   "editGame": {
     "errorTitle": "Error",
@@ -577,13 +590,22 @@
     "groupsSection": "Groups",
     "progressLabel": "Progress",
     "noPrequel": "No prequel",
-    "noSequel": "No sequel"
+    "noSequel": "No sequel",
+    "earlier": "Earlier",
+    "later": "Later"
   },
   "errorBoundary": {
     "title": "Something went wrong",
-    "message": "Try reopening the app."
+    "message": "Try again. If the problem persists, reopen the app."
   },
   "settings": {
+    "privacySupport": {
+      "title": "Privacy & Contact",
+      "privacyDesc": "Learn how Gamenote handles and protects your data.",
+      "contact": "Contact the developer",
+      "copyEmail": "Copy email address",
+      "openError": "Unable to open the page. Check your internet connection and try again."
+    },
     "localMode": {
       "title": "Local mode",
       "enable": "Enable local mode",
@@ -596,6 +618,7 @@
     "iosDefault": "Use iOS default",
     "iosDefaultDesc": "Gamenote uses the iOS default theme.",
     "compactCards": "Compact GameCard view",
+    "showGroupSearch": "Show search in groups",
     "compactCardsDesc": "Show 2 games per row (smaller cards).",
     "tcgFoil": "TCG Foil Effect",
     "tcgFoilDesc": "Foil follows your phone's tilt. Many effects may slow the app.",
@@ -610,6 +633,24 @@
     "accentColor": "Accent color",
     "accentColorDesc": "Choose the app highlight color.",
     "accentDefault": "Default",
-    "accentCustom": "Custom color"
+    "accentCustom": "Custom color",
+    "more": "More appearance options",
+    "collapseDetails": "Collapse game details on open",
+    "genreText": "Show genres as text"
+  },
+  "accountErrors": {
+    "credentials": "Incorrect email or password.",
+    "rateLimit": "Too many attempts. Try again later.",
+    "logout": "Couldn’t confirm sign-out on this device. Check your connection and try again.",
+    "registration": "Try again. If you already have an account, sign in."
+  },
+  "about": {
+    "title": "About",
+    "developer": "Developer",
+    "version": "Version",
+    "build": "Build",
+    "terms": "Terms of Service",
+    "rights": "Content rights",
+    "notice": "Gamenote claims no ownership of game images or other game assets, including those you add. They belong to their original creators and rights holders. Gamenote uses them solely to track your games."
   }
 }

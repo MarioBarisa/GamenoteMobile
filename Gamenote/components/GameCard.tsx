@@ -1,338 +1,125 @@
-import {useLocalPoster} from "@/hooks/useLocalScreenshots";
-import {useGamePresentation} from "@/context/localMode";
+import {memo} from "react";
+import {StyleSheet, Text, View} from "react-native";
 import {Image} from "expo-image";
-import {Alert, View, Text, StyleSheet, Pressable} from 'react-native'
-import { colors } from '@/constants/theme'
-import { useTheme } from '@/context/theme'
 import {SymbolView} from "expo-symbols";
-import {router} from "expo-router";
-import {Game} from "@/common/Game"
+import {useTranslation} from "react-i18next";
+import {useTheme} from "@/context/theme";
+import {useGamePresentation} from "@/context/localMode";
+import {useLocalPoster} from "@/hooks/useLocalScreenshots";
+import {useTCGFoil} from "@/hooks/useTCGFoil";
+import type {Game} from "@/common/Game";
+import type {CardVisibility} from "@/utils/cardVisibility";
 import {STATUS_CONFIG} from "@/common/StatusCommons";
 import {achievementPercent, progressColor} from "@/common/ProgressSources";
-import * as Haptics from 'expo-haptics';
-import {useTranslation} from "react-i18next";
-import {memo, useRef, useState} from "react";
-import type {ViewInstance} from "react-native";
-import GameContextMenu, {MenuAnchor} from "@/components/GameContextMenu";
+import GameContextMenu from "@/components/GameContextMenu";
 import TCGFoilOverlay from "@/components/TCGFoilOverlay";
-import {useTCGFoil} from "@/hooks/useTCGFoil";
 
-interface Props {
-  game: Game
-  tab: "home" | "favorites" | "search"
-  width: number
-  onDelete?: (gameId: string) => void | Promise<void>
-}
+type Props = {
+    game: Game;
+    tab: "home" | "favorites" | "search" | "groups";
+    width: number;
+    compact: boolean;
+    visibility: CardVisibility;
+    onDelete: (id: string) => Promise<void>;
+};
 
-export default memo(function GameCard({ game, tab, width, onDelete }: Props) {
-  const {t: tr, i18n} = useTranslation();
-  const { theme } = useTheme()
-  const t = colors[theme]
-    const isLargeScreen = width >= 368;
-    const cardRef = useRef<ViewInstance>(null);
-    const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
-    const [menuVisible, setMenuVisible] = useState(false);
+const stars = [1, 2, 3, 4, 5];
 
-  const handlePress = () => {
-      router.push({
-          pathname: `/${tab}/details`,
-          params: {game: JSON.stringify(game)},
-      })
-  }
+export default memo(function GameCard({game, tab, width, compact, visibility, onDelete}: Props) {
+    const {t, i18n} = useTranslation();
+    const {theme, themeColors: c} = useTheme();
+    const {isLocal, imageUrl, platformStyle, trackers} = useGamePresentation();
+    const poster = useLocalPoster(isLocal ? game : null) || imageUrl(game.image_url) || imageUrl(game.background_image);
+    const platform = platformStyle(game.platform);
+    const status = game.status && STATUS_CONFIG[game.status];
+    const rating = game.rating;
+    const value = game.progress_value;
+    const total = game.progress_total;
+    const percent = achievementPercent(value, total);
+    const variant = useTCGFoil(rating, percent);
+    const gameKey = game.db_id ?? game.game_id;
+    const hasProgress = typeof value === "number" && value > 0 && typeof total === "number" && total > 0;
+    const fill = trackers?.find(item => item.key === game.progress_mode)?.color ?? progressColor(value, total);
+    const large = !compact && width >= 368;
+    const starSize = compact ? 11 : large ? 16 : 14;
+    const secondarySize = compact ? 10 : large ? 13 : 11;
+    const borderColor = theme === "dark" ? "#2C2C2E" : "#E5E5EA";
 
-  const handleEdit = () => {
-    router.push({
-      pathname: '/(modals)/modalEdit',
-      params: {game: JSON.stringify(game)},
-    })
-  }
+    return (
+        <GameContextMenu game={game} tab={tab} imageUri={poster} onDelete={onDelete}>
+            <View style={[styles.card, {backgroundColor: c.card, borderColor}]}>
+                <View style={styles.cover}>
+                    {poster ? (
+                        <Image source={{uri: poster}} recyclingKey={poster} style={StyleSheet.absoluteFill}
+                               contentFit={tab === "groups" ? "contain" : "cover"}
+                               cachePolicy={isLocal ? "memory" : "memory-disk"} transition={160}/>
+                    ) : (
+                        <Text style={{color: c.secondaryText, fontSize: compact ? 12 : 14}}>{t("common.noImage")}</Text>
+                    )}
+                    {variant && <TCGFoilOverlay variant={variant} surface="cover" visibility={visibility} gameKey={gameKey}/>}
+                </View>
 
-  const handleDelete = () => {
-    Alert.alert(tr('gameCard.deleteTitle'), tr('gameCard.deleteMessage', {title: game.title}), [
-      {text: tr('common.cancel'), style: 'cancel'},
-      {
-        text: tr('common.delete'),
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await onDelete?.(game.db_id ?? game.game_id)
-          } catch {
-            // Poruka o neuspjelom brisanju
-            Alert.alert(tr('gameCard.deleteErrorTitle'), tr('gameCard.deleteErrorMessage'))
-          }
-        },
-      },
-    ])
-  }
-
-  const handleContextMenu = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
-    // Izmjeri karticu za podignuti pregled
-    cardRef.current?.measureInWindow((x, y, width, height) => {
-      setMenuAnchor({x, y, width, height})
-      setMenuVisible(true)
-    })
-  }
-
-  const {isLocal, imageUrl, platformStyle, trackers} = useGamePresentation();
-  const platform = platformStyle(game.platform);
-  const imageUri = useLocalPoster(isLocal ? game : null) || imageUrl(game.image_url) || imageUrl(game.background_image);
-
-  const pct = achievementPercent(game.progress_value, game.progress_total);
-  const foilVariant = useTCGFoil(game.rating, pct);
-  const prColor = trackers?.find(item => item.key === game.progress_mode)?.color ?? progressColor(game.progress_value, game.progress_total);
-  // ima pravi progres iznad nule
-  const hasProgress = typeof game.progress_value === 'number' && typeof game.progress_total === 'number' && game.progress_total > 0 && game.progress_value > 0;
-
-  return (
-      <>
-      <Pressable ref={cardRef} onPress={handlePress} onLongPress={handleContextMenu} accessibilityRole="button"
-          accessibilityLabel={[tr('gameCard.openA11y', {title: game.title}), platform?.label,
-              game.rating ? game.rating + "/5" : "", hasProgress ? pct + "%" : ""].filter(Boolean).join(", ")} style={({pressed})=>[{opacity: pressed ? 0.8 : 1}]}>
-            <View style={[
-              styles.card,
-              {
-                backgroundColor: t.card,
-                borderColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA',
-              },
-            ]}>
-
-              {/* cover slika igre */}
-              <View style={styles.imageContainer}>
-                {imageUri ? (
-                  <Image
-                  source={{ uri: imageUri }}
-                  recyclingKey={imageUri}
-                  style={styles.image}
-                  contentFit="cover"
-                  cachePolicy={isLocal ? "memory" : "memory-disk"}
-                  transition={{duration: 200, effect: "cross-dissolve"}}
-                />
-                ) : (
-                  <View style={[styles.imagePlaceholder, { backgroundColor: t.background }]}>
-                    <Text style={{ color: t.secondaryText, fontSize: isLargeScreen ? 15 : 13 }}>{tr('common.noImage')}</Text>
-                  </View>
-                )}
-                {foilVariant && <TCGFoilOverlay variant={foilVariant} surface="cover" />}
-              </View>
-
-              {/* body igre */}
-              <View style={[styles.cardBody, {padding: isLargeScreen ? 10 : 8}]}>
-                <Text style={[styles.title, { color: t.text, fontSize: isLargeScreen ? 18 : 16 }]} numberOfLines={2}>
-                  {game.title}
-                </Text>
-
-                    {/* stanje igre i ocjena */}
-                    <View style={styles.infoRow}>
-                        {game.status && STATUS_CONFIG[game.status] ? (
-                            <View style={[
-                                styles.badge,
-                                {backgroundColor: STATUS_CONFIG[game.status].bg, marginRight: 8}
-                            ]}>
-                                <Text style={[styles.badgeText, {color: STATUS_CONFIG[game.status].text, fontSize: isLargeScreen ? 13 : 11}]}>
-                                    {STATUS_CONFIG[game.status].label}
-                                </Text>
-                            </View>
-                        ) : null}
-
-
-                        {typeof game.rating === 'number' ? (
-                            <View style={styles.ratingRow}>
-                                {[1,2,3,4,5].map(star => (
-                                    <SymbolView
-                                        key={star}
-                                        name={star <= game.rating! ? 'star.fill' : 'star'}
-                                    size={isLargeScreen ? 16 : 14}
-                                    tintColor={star<=game.rating! ? '#FF9F0A' : t.secondaryText}
-                                    style={{marginRight: 2}}/>
-                                ))}
-                            </View>
-                        ) : null}
+                <View style={compact ? styles.compactBody : styles.body}>
+                    <View style={{height: compact ? 20 : 46, justifyContent: "center"}}>
+                        <Text numberOfLines={compact ? 1 : 2} maxFontSizeMultiplier={1.1}
+                              style={{color: c.text, fontSize: compact ? 13 : large ? 18 : 16, fontWeight: "700"}}>
+                            {game.title}
+                        </Text>
                     </View>
-
-
-                  {/*Platforma i vrijeme igranja*/}
-                  <View style={styles.infoRow}>
-                        {platform ? (
-                            <View style={[
-                                styles.badge,
-                                {
-                                  marginRight: 8,
-                                  backgroundColor: theme === 'dark' ? '#2C2C2E' : '#F2F2F7',
-                                }
-                            ]}>
-                                <Text style={[styles.badgePlaytime, {color: platform.text, fontSize: isLargeScreen ? 13 : 11}]}>
-                                    {typeof game.play_time === 'number'
-                                      ? `${game.play_time.toLocaleString(i18n.language)} h · ${platform.label}`
-                                      : `via ${platform.label}`}
-                                </Text>
-                            </View>
-                        ) : null}
-                  </View>
-
-                    {/*Progress bar*/}
-                    <View style={styles.progressSection}>
-                        <View style={[styles.progressTrack, {backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA' }]}>
-                            {hasProgress ? (
-                                <View style={[styles.progressFill, { width: `${pct}%`, backgroundColor: prColor }]} />
-                            ) : (
-                                // pruge za nulti progres
-                                <View style={styles.stripedRow}>
-                                    {Array.from({length: 20}).map((_, i) => (
-                                        <View key={i} style={[styles.stripe, {backgroundColor: t.secondaryText}]} />
-                                    ))}
-                                </View>
-                            )}
-                        </View>
-                        <View style={styles.progressLabels}>
-                            {hasProgress ? (
-                                <Text style={[styles.progressLabel, {color: t.text, fontSize: isLargeScreen ? 12 : 10}]}>
-                                    {Math.min(game.progress_value!, game.progress_total!)}/{game.progress_total}
-                                </Text>
-                            ) : (
-                                <Text style={[styles.progressLabel, {color: t.secondaryText, fontSize: isLargeScreen ? 12 : 10}]}>
-                                    {tr('gameDetails.noProgress')}
-                                </Text>
-                            )}
-                            {hasProgress ? (
-                                <Text style={[styles.progressPercent, {color: t.secondaryText, fontSize: isLargeScreen ? 12 : 10}]}>
-                                    {pct}%
-                                </Text>
-                            ) : (
-                                <Text style={[styles.progressPercent, {color: t.secondaryText, fontSize: isLargeScreen ? 12 : 10}]}>
-                                </Text>
-                            )}
-                        </View>
+                    <View style={[styles.statusRow, {height: compact ? 18 : 24}]}>
+                        {status && <View style={[styles.badge, {backgroundColor: status.bg, alignSelf: "center"}]}>
+                            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.1}
+                                  style={{color: status.text, fontSize: compact ? 9 : secondarySize - 1, fontWeight: "700"}}>
+                                {status.label}
+                            </Text>
+                        </View>}
+                        {typeof rating === "number" && <View style={styles.stars}>
+                            {stars.map(star => (
+                                <SymbolView key={star} name={star <= rating ? "star.fill" : "star"} size={starSize}
+                                            tintColor={star <= rating ? "#FF9F0A" : c.secondaryText}/>
+                            ))}
+                        </View>}
                     </View>
-              </View>
-              {foilVariant && <TCGFoilOverlay variant={foilVariant} surface="card" />}
+                    <View style={{height: compact ? 24 : 30, justifyContent: "center"}}>
+                        {platform && <View style={[styles.badge, {backgroundColor: theme === "dark" ? "#2C2C2E" : "#F2F2F7"}]}>
+                            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.1}
+                                  style={{fontSize: secondarySize, fontWeight: "700", color: platform.text}}>
+                                {typeof game.play_time === "number"
+                                    ? game.play_time.toLocaleString(i18n.language) + " h · " + platform.label
+                                    : "via " + platform.label}
+                            </Text>
+                        </View>}
+                    </View>
+                    <View style={[styles.track, {backgroundColor: borderColor}]}>
+                        {hasProgress
+                            ? <View style={{height: 4, width: `${percent}%`, backgroundColor: fill}}/>
+                            : <View style={[styles.stripes, {backgroundImage: `linear-gradient(110deg, transparent 10%, ${c.secondaryText} 10% 55%, transparent 55%)`}]}/>}
+                    </View>
+                    <View style={[styles.labels, {height: compact ? 14 : 18}]}>
+                        <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.15}
+                              style={[styles.value, {color: hasProgress ? c.text : c.secondaryText, fontSize: secondarySize - 1}]}>
+                            {hasProgress ? Math.min(value, total) + "/" + total : t("gameDetails.noProgress")}
+                        </Text>
+                        {hasProgress && <Text numberOfLines={1} maxFontSizeMultiplier={1.15}
+                                              style={{fontSize: secondarySize - 1, color: c.secondaryText}}>{percent}%</Text>}
+                    </View>
+                </View>
+                {variant && <TCGFoilOverlay variant={variant} surface="card" visibility={visibility} gameKey={gameKey}/>}
             </View>
-      </Pressable>
-      {menuAnchor && <GameContextMenu
-          imageUri={imageUri}
-          anchor={menuAnchor}
-          visible={menuVisible}
-          onClose={() => setMenuVisible(false)}
-          onDismiss={() => setMenuAnchor(null)}
-          onEdit={handleEdit}
-          onDelete={handleDelete}
-      />}
-      </>
-  )
+        </GameContextMenu>
+    );
 });
 
 const styles = StyleSheet.create({
-    card: {
-        isolation: "isolate",
-        borderRadius: 10,
-        overflow: 'hidden',
-        marginBottom: 12,
-        borderWidth: StyleSheet.hairlineWidth,
-        shadowColor: '#000',
-        shadowOpacity: 0.08,
-        shadowRadius: 8,
-        shadowOffset: { width: 0, height: 3 },
-        elevation: 2,
-    },
-    imageContainer: {
-        isolation: "isolate",
-        overflow: "hidden",
-        position: 'relative',
-        width: '100%',
-        aspectRatio: 3 / 4, // stari aspect ratio  aspectRatio: 16 / 9,
-    },
-    image: {
-        width: '100%',
-        height: '100%',
-    },
-    imagePlaceholder: {
-        width: '100%',
-        height: '100%',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    cardBody: {
-        padding: 8,
-    },
-    title: {
-        fontSize: 16,
-        fontWeight: '700',
-        paddingHorizontal: 10,
-        paddingTop: 6,
-        paddingBottom: 4,
-    },
-    infoRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      alignItems: 'center',
-      paddingHorizontal: 10,
-      padding: 4,
-      marginBottom: 5,
-    },
-    badge: {
-      paddingHorizontal: 7,
-      paddingVertical: 2,
-      borderRadius: 16,
-    },
-    badgeText: {
-      fontSize: 11,
-      fontWeight: '700',
-      letterSpacing: 0.1,
-    },
-     badgePlaytime: {
-      fontSize: 11,
-      fontWeight: '700',
-      letterSpacing: 0.1,
-    },
-    ratingRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-    },
-    ratingText: {
-      fontSize: 12,
-      marginLeft: 4,
-    },
-    progressSection: {
-        marginTop: 4 },
-    progressTrack: {
-      height: 4,
-      borderRadius: 3,
-      overflow: 'hidden',
-      marginBottom: 4,
-      marginLeft: 10,
-      marginRight: 10,
-    },
-    progressFill: {
-      height: '100%',
-      borderRadius: 2,
-    },
-    stripedRow: {
-      flex: 1,
-      width: '100%',
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      paddingHorizontal: 4,
-      height: '100%',
-      opacity: 0.5,
-    },
-    stripe: {
-      flex: 1,
-      height: '100%',
-      transform: [{skewX: '-20deg'}],
-      borderRadius: 1,
-    },
-    progressLabels: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-    },
-    progressLabel: {
-        fontSize: 10,
-        fontWeight: '600',
-        marginLeft: 10,
-    },
-    progressPercent: {
-        fontSize: 10,
-        marginRight: 10,
-    },
-})
+    card: {isolation: "isolate", borderRadius: 10, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth},
+    cover: {isolation: "isolate", overflow: "hidden", width: "100%", aspectRatio: 3 / 4, alignItems: "center", justifyContent: "center"},
+    compactBody: {paddingVertical: 9, paddingHorizontal: 12, gap: 3},
+    body: {paddingVertical: 12, paddingHorizontal: 18, gap: 5},
+    statusRow: {flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 5},
+    stars: {flexDirection: "row", gap: 1, flexShrink: 0},
+    badge: {flexShrink: 1, alignSelf: "flex-start", maxWidth: "100%", paddingVertical: 2, paddingHorizontal: 5, borderRadius: 16},
+    track: {height: 4, borderRadius: 2, overflow: "hidden"},
+    stripes: {height: 4, backgroundSize: "8px 4px", backgroundRepeat: "repeat-x", opacity: 0.5},
+    labels: {flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4},
+    value: {flexShrink: 1, fontWeight: "600"},
+});

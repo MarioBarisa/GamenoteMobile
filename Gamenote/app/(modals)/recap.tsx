@@ -55,19 +55,24 @@ function LoadReview({source, colors, reduced}: {source: Source; colors: Palette;
     useEffect(() => {
         const controller = new AbortController();
         const {signal} = controller;
-        const account = local || source.preview ? null : loadShareSettings(source.owner, signal).catch(() => null);
-        void Promise.all([loadRecap(source, "full", signal), account]).then(([review, settings]) => {
-            if (signal.aborted) return;
-            if (review && review !== true) {
-                setResult(previous => ({review, publicLabel: publicRecapLabel(settings), version: (previous?.version ?? 0) + 1}));
-            } else {
-                setResult(undefined);
-                setError("recap.unavailable");
-            }
-        }).catch(() => {
-            if (!signal.aborted) { setResult(undefined); setError("recap.failed"); }
-        });
-        return () => controller.abort();
+        const timer = setTimeout(() => {
+            const account = local || source.preview ? null : loadShareSettings(source.owner, signal).catch(() => null);
+            void Promise.all([loadRecap(source, "full", signal), account]).then(([review, settings]) => {
+                if (signal.aborted) return;
+                if (review && review !== true) {
+                    setResult(previous => ({review, publicLabel: publicRecapLabel(settings), version: (previous?.version ?? 0) + 1}));
+                } else {
+                    setResult(undefined);
+                    setError("recap.unavailable");
+                }
+            }).catch(() => {
+                if (!signal.aborted) { setResult(undefined); setError("recap.failed"); }
+            });
+        }, 250);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
     }, [attempt, source, local, localAvatar]);
     if (!result) return <View style={{flex: 1, alignItems: "center", justifyContent: "center"}}>
         {!error && <ActivityIndicator color={colors.ink[0]}/>}

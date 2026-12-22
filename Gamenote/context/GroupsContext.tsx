@@ -1,6 +1,7 @@
 import {GameGroup, Group} from "@/common/groups";
 import {createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, type SetStateAction} from "react";
 import {MOCK_GAME_GROUPS, MOCK_GROUPS} from "@/constants/PLACEHOLDER_GROUPS.TSX";
+import {useUserGames} from "@/hooks/useUserGames";
 import {useAuth} from "@/context/auth";
 import {useLocalMode} from "@/context/localMode";
 import {addLocalGameToGroup, createLocalGroup, deleteLocalGroup, loadLocalData, LOCAL_USER_ID,
@@ -20,6 +21,7 @@ type GroupsContextType = {
     removeGameFromGroup: (gameId: string, groupId: string) => Promise<void>;
     getGroupsForGame: (gameId: string) => Group[];
     getGamesInGroup: (groupId: string) => string[];
+    membershipOperations: (field: groupsApi.MembershipField, id: string, add: string[], remove?: string[]) => (() => Promise<void>)[];
     refreshGroups: () => Promise<void>;
 };
 
@@ -32,7 +34,7 @@ function initialGroupState(owner: string | null, isCloud: boolean, revision = 0)
         revision,
         groups: owner ? [] as Group[] : MOCK_GROUPS,
         gameGroups: owner ? [] as GameGroup[] : MOCK_GAME_GROUPS,
-        isLoading: false,
+        isLoading: !!owner,
         error: null as string | null,
     };
 }
@@ -76,6 +78,7 @@ function useLocalGroups(): GroupsContextType {
     return {
         groups, gameGroups, isLoading: !document && !storageError,
         error: storageError ? "screens.localMode.storageError" : null,
+        membershipOperations: () => [],
         addGroup: async (group, gameIds) => ({...await createLocalGroup({name: group.name, type: group.type, rating: group.rating}, gameIds), user_id: LOCAL_USER_ID}),
         updateGroup: async (id, changes, membership) => { await updateLocalGroup(id, changes, membership); },
         removeGroup: deleteLocalGroup,
@@ -89,12 +92,18 @@ function useLocalGroups(): GroupsContextType {
 function useCloudGroups(isCloud: boolean): GroupsContextType {
     const {loggedIn, session} = useAuth();
     const {requestMirrorRefresh} = useLocalMode();
-    const owner = isCloud ? session?.user.id ?? null : null;
+    const owner = isCloud && loggedIn ? session?.user.id ?? null : null;
     const [state, setState] = useState(() => initialGroupState(owner, isCloud));
     const current = state.owner === owner && state.isCloud === isCloud
         ? state : initialGroupState(owner, isCloud, state.revision + 1);
     if (current !== state) setState(current);
-    const {groups, gameGroups, isLoading, error, revision} = current;
+    const {groups, isLoading, error, revision} = current;
+    const {confirmedGames} = useUserGames();
+    const gameGroups = useMemo(() => {
+        if (!owner) return current.gameGroups;
+        const ids = new Set(confirmedGames.map(game => game.db_id));
+        return current.gameGroups.filter(link => ids.has(link.game_id));
+    }, [owner, confirmedGames, current.gameGroups]);
 
     const setGroupState = useCallback(<Key extends keyof Omit<typeof state, "owner" | "isCloud" | "revision">>(
         key: Key, action: SetStateAction<(typeof state)[Key]>,
@@ -113,32 +122,91 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
     const memberships = useMemberships(groups, gameGroups);
 
     const pending = useRef<AbortController | null>(null);
+    const deletedDuringRead = useRef({groups: new Set<string>(), game_groups: new Set<string>()});
+    const activeOwner = useRef(owner);
     const fetchGroups = useCallback(async (manual: boolean) => {
         if (!owner) return;
         pending.current?.abort();
         const controller = new AbortController();
         pending.current = controller;
+        const deleted = deletedDuringRead.current;
+        deleted.groups.clear();
+        deleted.game_groups.clear();
         return Promise.all([
             groupsApi.listGroups(owner, controller.signal),
             groupsApi.listMemberships(owner, controller.signal),
         ]).then(([collections, links]) => {
             if (controller.signal.aborted) return;
-            setGroups(collections);
-            setGameGroups(links);
+            setError(null);
+            // Brisanje može prethoditi prvom odgovoru.
+            setGroups(deleted.groups.size ? collections.filter(group => !deleted.groups.has(group.id)) : collections);
+            setGameGroups(deleted.groups.size || deleted.game_groups.size
+                ? links.filter(link => !deleted.game_groups.has(link.id) && !deleted.groups.has(link.group_id))
+                : links);
             if (manual) requestMirrorRefresh();
         }).catch(() => {
             if (controller.signal.aborted) return;
-            setError('Failed to load groups');
+            setError('groups.loadError');
         }).finally(() => {
-            if (pending.current === controller) pending.current = null;
-            if (manual && !controller.signal.aborted) setIsLoading(false);
+            if (pending.current === controller) {
+                pending.current = null;
+                deleted.groups.clear();
+                deleted.game_groups.clear();
+            }
+            if (!controller.signal.aborted) setIsLoading(false);
         });
     }, [owner, requestMirrorRefresh, setGroups, setGameGroups, setIsLoading, setError]);
 
+    const knownRows = useRef({groups: new Set<string>(), game_groups: new Set<string>()});
     useEffect(() => {
+        knownRows.current.groups = new Set(groups.map(group => group.id));
+        knownRows.current.game_groups = new Set(current.gameGroups.map(link => link.id));
+    }, [groups, current.gameGroups]);
+
+    useEffect(() => {
+        activeOwner.current = owner;
         void fetchGroups(false);
-        return () => pending.current?.abort();
-    }, [fetchGroups]);
+        const stop = owner ? groupsApi.watchGroups(owner, () => { void fetchGroups(true); }, (table, id) => {
+            if (activeOwner.current !== owner) return false;
+            if (pending.current) deletedDuringRead.current[table].add(id);
+            return knownRows.current[table].has(id);
+        }) : undefined;
+        return () => {
+            activeOwner.current = null;
+            stop?.();
+            pending.current?.abort();
+        };
+    }, [fetchGroups, owner]);
+
+    function afterWrite() {
+        if (owner !== activeOwner.current) return;
+        if (pending.current && !pending.current.signal.aborted) {
+            pending.current.abort();
+            void fetchGroups(false);
+        }
+        requestMirrorRefresh();
+    }
+
+    function membershipOperations(field: groupsApi.MembershipField, id: string, add: string[], remove: string[] = []) {
+        const operations = [];
+        for (const inserting of [false, true]) {
+            const values = inserting ? add : remove;
+            for (let start = 0; start < values.length; start += 100) {
+                const batch = values.slice(start, start + 100);
+                operations.push(async () => {
+                    if (!owner) throw new Error("session");
+                    const saved = await groupsApi.saveMemberships(owner, field, id, batch, inserting);
+                    const other = field === "game_id" ? "group_id" : "game_id";
+                    const ids = new Set(batch);
+                    setGameGroups(previous => [
+                        ...previous.filter(link => link[field] !== id || !ids.has(link[other])), ...saved,
+                    ]);
+                    afterWrite();
+                });
+            }
+        }
+        return operations;
+    }
 
     const refreshGroups = useCallback(async () => {
         if (!owner) return;
@@ -148,28 +216,19 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
     }, [owner, fetchGroups, setIsLoading, setError]);
 
     const addGroup = async (data: Omit<Group, "id" | "created_at"> & Partial<Pick<Group, "id" | "created_at">>) => {
-        if (!loggedIn || !session?.user.id) {
-            const newGroup: Group = {
-                ...data,
-                id: (data as any).id ?? Date.now().toString(),
-                created_at: (data as any).created_at ?? new Date().toISOString(),
-            };
-            setGroups((prev) => [...prev, newGroup]);
-            return newGroup;
-        }
-
+        if (!owner) throw new Error("session");
         try {
             const created = await groupsApi.createGroup({
-                user_id: session.user.id,
+                user_id: owner,
                 name: data.name,
                 type: data.type ? data.type.toLowerCase() : 'collection',
                 rating: data.rating ?? null,
             });
-            setGroups((prev) => [...prev, created]);
-            requestMirrorRefresh();
+            setGroups(prev => [created, ...prev.filter(group => group.id !== created.id)]);
+            afterWrite();
             return created;
         } catch (err) {
-            setError('Failed to create group');
+            setError('editGame.saveError');
             throw err;
         }
     };
@@ -178,44 +237,37 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
         const normalized = {...payload};
         if (normalized.type) normalized.type = normalized.type.toLowerCase();
 
-        if (!loggedIn || !session?.user.id) {
-            setGroups((prev) => prev.map((g) => g.id === groupId ? {...g, ...normalized} : g));
-            return;
-        }
-
+        if (!owner) throw new Error("session");
         try {
-            await groupsApi.updateGroup(groupId, session.user.id, normalized);
-            requestMirrorRefresh();
+            await groupsApi.updateGroup(groupId, owner, normalized);
+            afterWrite();
             setGroups((prev) => prev.map((g) => g.id === groupId ? {...g, ...normalized} : g));
         } catch (err) {
-            setError('Failed to update group');
+            setError('editGame.saveError');
             throw err;
         }
     };
 
     const removeGroup = async (groupId: string) => {
-        if (loggedIn && session?.user.id) {
-            await groupsApi.deleteGroup(groupId, session.user.id);
-            requestMirrorRefresh();
-        }
+        if (!owner) throw new Error("session");
+        await groupsApi.deleteGroup(groupId, owner);
+        afterWrite();
         setGroups(prev => prev.filter(g => g.id !== groupId));
         setGameGroups(prev => prev.filter(g => g.group_id !== groupId));
     };
 
     const addGameToGroup = async (gameId: string, groupId: string) => {
         if (!gameId || !groupId) throw new Error("missingId");
-        const link = {user_id: session?.user.id ?? "user1", game_id: gameId, group_id: groupId};
-        const saved = loggedIn && session?.user.id ? await groupsApi.addGameToGroup(link)
-            : {...link, id: Date.now().toString(), created_at: new Date().toISOString()};
+        if (!owner) throw new Error("session");
+        const saved = await groupsApi.addGameToGroup({user_id: owner, game_id: gameId, group_id: groupId});
         setGameGroups(prev => prev.some(g => g.game_id === gameId && g.group_id === groupId) ? prev : [...prev, saved]);
-        if (loggedIn) requestMirrorRefresh();
+        afterWrite();
     };
 
     const removeGameFromGroup = async (gameId: string, groupId: string) => {
-        if (loggedIn && session?.user.id) {
-            await groupsApi.removeGameFromGroup({user_id: session.user.id, group_id: groupId, game_id: gameId});
-            requestMirrorRefresh();
-        }
+        if (!owner) throw new Error("session");
+        await groupsApi.removeGameFromGroup({user_id: owner, group_id: groupId, game_id: gameId});
+        afterWrite();
         setGameGroups(prev => prev.filter(g => g.game_id !== gameId || g.group_id !== groupId));
     };
 
@@ -223,7 +275,7 @@ function useCloudGroups(isCloud: boolean): GroupsContextType {
         groups, gameGroups, isLoading, error,
         addGroup, updateGroup, removeGroup,
         addGameToGroup, removeGameFromGroup,
-        ...memberships, refreshGroups,
+        ...memberships, refreshGroups, membershipOperations,
     };
 }
 

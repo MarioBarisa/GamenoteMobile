@@ -9,6 +9,7 @@ function load(path, imports = {}) {
     const {outputText} = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX}});
     const exports = {};
     new Function("require", "exports", outputText)(name => {
+        if (name === "@/utils/catalog") return load("utils/catalog.ts", {});
         assert.ok(name in imports, name);
         return imports[name];
     }, exports);
@@ -142,6 +143,7 @@ test("Stored sorts and catalog terms remain separate across accounts and local r
         "@/context/localMode": {useLocalMode: () => ({activeSource, resetRevision})},
         "@/context/auth": {useAuth: () => ({user: {id}})},
         react: {
+            useCallback: fn => fn,
             useState: initial => [stored ?? initial, update => { stored = typeof update === "function" ? update(stored) : update; }],
             useEffect: callback => {effect = callback;},
         },
@@ -159,12 +161,21 @@ test("Stored sorts and catalog terms remain separate across accounts and local r
     activeSource = "local";
     useLibraryPreference("sort").save("oldest");
     useLibraryPreference("igdb").save("local term");
+    useLibraryPreference("sort").save("playtime");
+    await clearLibraryPreferences("local", true);
+    assert.equal(values.get("gamenote:local:sort"), "playtime");
+    assert.equal(values.has("gamenote:local:igdb"), false);
     await clearLibraryPreferences("local");
     await clearLibraryPreferences("first");
     assert.deepEqual([...values], [["gamenote:second:sort", "az"]]);
     storage.multiRemove = async () => { throw Error("storage"); };
     useLibraryPreference("igdb").save("old profile");
     await assert.rejects(clearLibraryPreferences("local"), /storage/);
+    await assert.rejects(clearLibraryPreferences("second"), /storage/);
+    storage.multiRemove = async keys => keys.forEach(key => values.delete(key));
+    await clearLibraryPreferences("second");
+    assert.equal(values.has("gamenote:second:sort"), false);
+    assert.equal(values.get("gamenote:local:igdb"), "old profile");
     resetRevision++;
     storage.removeItem = async key => values.delete(key);
     assert.equal(useLibraryPreference("igdb").value, "");
@@ -247,29 +258,144 @@ test("Every sort option has a distinct symbol matching its active menu icon", ()
     }
 });
 
-test("Compact cards keep short and long game titles on one line", () => {
+test("Library and catalog cards show separate actions and details", async () => {
+    const pushed = [];
+    const deleted = [];
+    const changes = [];
+    let confirmation;
     const jsx = (type, props) => ({type, props});
-    const {default: Card} = load("components/GameCardCompact.tsx", {
+    let canEditLibrary = false;
+    const imports = {
         react: {memo: fn => fn, useRef: current => ({current}), useState: value => [value, () => {}]},
         "react/jsx-runtime": {jsx, jsxs: jsx},
-        "react-native": {StyleSheet: {create: styles => styles}, Text: "Text"},
-        "@/hooks/useLocalScreenshots": {useLocalPoster: () => undefined},
-        "@/context/localMode": {useGamePresentation: () => ({imageUrl: () => undefined, platformStyle: label => ({label})})},
-        "expo-image": {}, "@/constants/theme": {colors: {dark: {}}}, "@/context/theme": {useTheme: () => ({theme: "dark"})},
-        "expo-symbols": {}, "expo-router": {}, "@/common/StatusCommons": load("common/StatusCommons.tsx"),
-        "@/common/ProgressSources": progress, "expo-haptics": {},
+        "react-native": {StyleSheet: {create: styles => styles}, Text: "Text", Alert: {alert: (_, __, actions) => { confirmation = actions; }}},
+        "@/hooks/useLocalScreenshots": {useLocalPoster: () => undefined, useLocalScreenshots: () => ({photos: []})},
+        "@/components/GalleryPhoto": {__esModule: true, default: "backdrop"},
+        "@/hooks/useUserGames": {useUpdateGame: () => async (id, patch) => changes.push([id, patch])},
+        "@/hooks/useFormSave": {saveError: () => "editGame.saveError"},
+        "@/context/localMode": {useGamePresentation: () => ({canEditLibrary, imageUrl: url => url, platformStyle: label => ({label})})},
+        "expo-image": {}, "@/constants/theme": {colors: {dark: {}}}, "@/context/theme": {useTheme: () => ({theme: "dark", themeColors: {card: "#1C1C1E"}})},
+        "expo-symbols": {}, "expo-router": {
+            Link: {Trigger: "trigger", Preview: "preview", Menu: "menu", MenuAction: "action"},
+            router: {push: value => pushed.push(value)},
+        }, "@/common/StatusCommons": load("common/StatusCommons.tsx"),
+        "@/common/ProgressSources": progress, "@/hooks/useImpact": {useImpact: () => () => {}},
         "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "hr"}})},
-        "@/components/GameContextMenu": {}, "@/components/TCGFoilOverlay": {}, "@/hooks/useTCGFoil": {useTCGFoil: () => null},
+        "@/components/TCGFoilOverlay": {}, "@/hooks/useTCGFoil": {useTCGFoil: () => null},
+    };
+    imports["@/components/GameContextMenu"] = load("components/GameContextMenu.tsx", imports);
+    imports["@/components/CatalogPreview"] = load("components/CatalogPreview.tsx", {
+        ...imports, react: {...imports.react, useEffect: effect => effect()},
+        "@/components/GameMetadata": {platformNames: names => names}, "@/services/gamesApi": {getGameDetails: async () => null},
     });
+    const {CatalogGameCard} = load("components/CatalogGameCard.tsx", imports);
+    const {default: GameCard} = load("components/GameCard.tsx", imports);
     function texts(node) {
         if (Array.isArray(node)) return node.flatMap(texts);
         if (!node?.props) return [];
         return node.type === "Text" ? [node.props] : texts(node.props.children);
     }
-    for (const title of ["Mario Kart World", "Hyrule Warriors: Age of Calamity"]) {
-        const game = {title, status: "playing", platform: "Switch", play_time: 35, rating: 5};
-        const card = Card({game, width: 160, tab: "home"});
-        assert.equal(texts(card).find(text => text.children === title).numberOfLines, 1);
+    const item = {id: 42, name: "Sample", released: "2020-06-02", metacritic: 91, status: "playing", play_time: 36,
+        description_raw: "Story", publishers: [{name: "Studio"}], genres: [{name: "Racing"}], platforms: [{platform: {name: "PC"}}]};
+    const catalog = CatalogGameCard({item, owned: true, local: false, onOpen() {}});
+    const [trigger, preview, menu] = catalog.props.children;
+    assert.equal(catalog.props.href.pathname, "/catalog");
+    const badge = trigger.props.children.props.children.props.children[0].props.children[1];
+    assert.equal(badge.props.style.bottom, 8);
+    assert.equal(badge.props.style.top, undefined);
+    assert.ok(texts(trigger).some(text => text.children === "search.inLibrary"));
+    const frame = trigger.props.children.props.children.props.style;
+    assert.equal(frame[1].backgroundColor, "#1C1C1E");
+    assert.equal(frame[1].borderColor, "#2C2C2E");
+    assert.ok(frame[0].borderRadius > 0);
+    const content = preview.props.children;
+    assert.equal(menu.props.children.props.children, "addGame.addButton");
+    assert.equal(content.type(content.props).props.style[0].height, preview.props.style.height);
+    const shown = texts(content.type(content.props)).flatMap(text => text.children);
+    for (const value of ["Metacritic", "Studio", "PC", "Racing", "Story"]) assert.ok(shown.includes(value));
+    assert.doesNotMatch(JSON.stringify([texts(catalog), shown]), /playing|36 h/i);
+    menu.props.children.props.onPress();
+    assert.deepEqual(pushed, [{pathname: "/(modals)/addGameModal", params: {catalogId: "42"}}]);
+    for (const data of [{}, {metacritic: 60}, {released: "2020-06-02"}, item]) {
+        const card = CatalogGameCard({item: {id: 42, name: "Game", ...data}, owned: false, local: false});
+        const fields = texts(card.props.children[0]);
+        assert.deepEqual(fields.map(field => field.style[0].height), [46, 20, 20]);
+        if (data.metacritic === 60) assert.equal(fields[1].style[1].color, "#FFCC33");
+    }
+    for (const compact of [true, false]) {
+        const game = {title: "Cadence of Hyrule: Crypt of the NecroDancer Featuring The Legend of Zelda",
+            screenshot_urls: ["https://example.test/first.jpg", "https://example.test/second.jpg"],
+            status: "playing", db_id: "row", platform: "Nintendo Switch", rating: 5,
+            play_time: 36, progress_mode: "achievements_steam", progress_value: 2, progress_total: 4, notes: "Next level"};
+        const render = () => {
+            const card = GameCard({game, compact, width: compact ? 150 : 390, tab: "groups", onDelete: id => deleted.push(id)});
+            return card.type(card.props).props;
+        };
+        canEditLibrary = false;
+        assert.equal(render().children.props.accessibilityRole, "link");
+        canEditLibrary = true;
+        const saved = render();
+        assert.equal(saved.href.pathname, "/game");
+        assert.deepEqual(JSON.parse(saved.href.params.game), {db_id: "row"});
+        const [, peek, actions] = saved.children;
+        const view = peek.props.children;
+        const previewBody = view.type(view.props);
+        assert.equal(previewBody.props.style[1].height, peek.props.style.height);
+        assert.equal(previewBody.props.style[0].flex, undefined);
+        const [backdrop, title] = previewBody.props.children;
+        const photo = backdrop.props.children[0];
+        assert.equal(photo.props.item, game.screenshot_urls[0]);
+        assert.ok(photo.props.blurRadius > 0);
+        assert.equal(title.props.children, game.title);
+        assert.equal(title.props.style[0].width, "100%");
+        const values = texts(previewBody).flatMap(text => text.children).join("");
+        for (const value of ["Playing", "Nintendo Switch", "36 h", "5/5", "2/4", "Next level"]) assert.ok(values.includes(value), value);
+        const [edit, hours, remove] = actions.props.children;
+        edit.props.onPress();
+        assert.deepEqual(pushed.at(-1), {pathname: "/(modals)/modalEdit", params: saved.href.params});
+        assert.equal(hours.props.inline, true);
+        assert.equal(hours.props.elementSize, "medium");
+        const [add, subtract] = hours.props.children;
+        await Promise.all([add.props.onPress(), add.props.onPress()]);
+        await subtract.props.onPress();
+        assert.deepEqual(changes.splice(0), [["row", {play_time: 37}], ["row", {play_time: 35}]]);
+        const minus = () => render().children[2].props.children[1].props.children[1].props;
+        game.play_time = 0.5;
+        await minus().onPress();
+        assert.deepEqual(changes.splice(0), [["row", {play_time: 0}]]);
+        game.play_time = 0;
+        assert.equal(minus().disabled, true);
+        await minus().onPress();
+        assert.deepEqual(changes, []);
+        remove.props.onPress();
+        assert.equal(confirmation[0].style, "cancel");
+        assert.deepEqual(deleted, []);
+        await confirmation[1].onPress();
+        assert.deepEqual(deleted.splice(0), ["row"]);
+        delete game.db_id;
+        assert.equal(render().children.props.accessibilityRole, "link");
+    }
+    for (const compact of [true, false]) {
+        const dimensions = [];
+        for (const status of [...GAME_STATUSES, undefined]) {
+            const game = {title: "Monster Hunter: World", status, platform: "Nintendo Switch 2", play_time: 36.5,
+                rating: status ? 4 : undefined, db_id: "row"};
+            const card = GameCard({game, compact, width: compact ? 150 : 390, tab: "home"});
+            const body = card.props.children.props.children[1];
+            const rows = body.props.children;
+            dimensions.push(rows.map(row => Object.assign({}, ...[row.props.style].flat()).height));
+            assert.equal(texts(card).find(text => text.children === game.title).numberOfLines, compact ? 1 : 2);
+            assert.equal(rows[1].props.style[0].flexWrap, "nowrap");
+            if (status) {
+                assert.equal(texts(rows[1])[0].numberOfLines, 1);
+                assert.equal(rows[1].props.children[1].props.children.length, 5);
+            }
+            const peek = card.type(card.props).props.children[1];
+            const content = peek.props.children;
+            assert.equal(content.type(content.props).props.style[1].height, peek.props.style.height);
+        }
+        assert.ok(dimensions[0].every(height => height > 0));
+        for (const heights of dimensions) assert.deepEqual(heights, dimensions[0]);
     }
 });
 
@@ -285,3 +411,104 @@ for (const [theme, text] of [["dark", "#FFFFFF"], ["light", "#000000"]]) {
         assert.equal(options.headerTintColor, text);
     });
 }
+
+test("Korisnički odabir haptike i neuspješna vibracija ne blokiraju radnju", async () => {
+    let calls = 0;
+    let vibrationsEnabled = false;
+    const {useImpact} = load("hooks/useImpact.ts", {
+        react: {useCallback: callback => callback},
+        "@/context/settings": {useSettings: () => ({vibrationsEnabled})},
+        "expo-haptics": {ImpactFeedbackStyle: {Light: 1}, impactAsync: async () => { calls++; throw Error("unavailable"); }},
+    });
+    useImpact()("light");
+    assert.equal(calls, 0);
+    vibrationsEnabled = true;
+    assert.equal(useImpact()("light"), undefined);
+    await Promise.resolve();
+    assert.equal(calls, 1);
+});
+
+test("Broj igara, statusi i kontrast znački u HR i EN", async () => {
+    const i18n = require("i18next").createInstance();
+    const {STATUS_CONFIG} = load("common/StatusCommons.tsx");
+    await i18n.init({lng: "hr", resources: {hr: {translation: require("../translations/hr.json")},
+        en: {translation: require("../translations/en.json")}}});
+    for (const [count, word] of [[0,"igara"],[1,"igra"],[2,"igre"],[5,"igara"],[11,"igara"],[12,"igara"],[21,"igra"],[22,"igre"],[112,"igara"]]) {
+        assert.equal(i18n.t("screens.localMode.gameCount", {count}), count + " " + word);
+    }
+    for (const [key, {bg, label, text}] of Object.entries(STATUS_CONFIG)) {
+        const channels = bg.slice(1).match(/../g).map(hex => parseInt(hex, 16) / 255);
+        const [r, g, b] = channels.map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+        assert.equal(text, "#000000");
+        assert.ok((0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) / 0.05 >= 4.5);
+        assert.equal(label, key[0].toUpperCase() + key.slice(1));
+    }
+    await i18n.changeLanguage("en");
+    assert.equal(i18n.t("screens.localMode.gameCount", {count: 21}), "21 games");
+});
+
+test("Quick add checks the selected game, filters media and respects cancellation", async () => {
+    const item = {id: 42, name: "Racing", platforms: ["PC", "Other", "Other"].map(name => ({platform: {name}}))};
+    const shot = "https://images.example.test/photo.png";
+    const {fetchCatalogGame} = load("components/CatalogAdd.tsx", {
+        react: {}, "react/jsx-runtime": {}, "react-native": {}, "react-i18next": {}, "@/context/localMode": {}, "@/context/theme": {},
+        "@/services/gamesApi": {
+            getGameDetails: async () => item,
+            getGameScreenshots: async () => [{image: shot}, {image: "file:///private.jpg"}],
+            getGameSeries: async () => ({results: [{id: 3, name: "Three"}, {id: 8, name: "Eight", adult: true}]}),
+        },
+        "@/services/igdbApi": {
+            getIgdbGame: async id => ({...item, id, igdb_rating: 87, short_screenshots: [{image: shot}]}),
+            getIgdbSeries: async () => { throw Error("offline"); },
+        },
+    });
+    const {signal} = new AbortController();
+    const game = await fetchCatalogGame("42", false, signal);
+    assert.deepEqual(game.supported, ["PC", "Other"]);
+    assert.deepEqual(game.screenshot_urls, [shot]);
+    assert.deepEqual(game.series.map(entry => entry.id), [3]);
+    const local = await fetchCatalogGame("igdb-42", true, signal);
+    assert.equal(local.metacriticScore, 87);
+    assert.deepEqual(local.screenshot_urls, [shot]);
+    assert.deepEqual(local.series, []);
+    await assert.rejects(fetchCatalogGame("42", true, signal), /catalogRestricted/);
+    await assert.rejects(fetchCatalogGame("43", false, signal), /catalogRestricted/);
+    await assert.rejects(fetchCatalogGame("42", false, AbortSignal.abort()), {name: "AbortError"});
+    item.adult = true;
+    await assert.rejects(fetchCatalogGame("42", false, signal), /catalogRestricted/);
+});
+
+test("Platforms use full names and genre icons reveal their names on tap", () => {
+    const display = {genreText: false};
+    let selected = "";
+    const jsx = (type, props) => ({type, props});
+    const {default: Metadata} = load("components/GameMetadata.tsx", {
+        react: {useState: () => [selected, value => { selected = value; }]},
+        "react/jsx-runtime": {jsx, jsxs: jsx}, "react-native": {StyleSheet: {create: styles => styles}},
+        "react-i18next": {useTranslation: () => ({t: key => key})}, "react-native-svg": {},
+        "@/context/theme": {useTheme: () => ({themeColors: {text: "#123456"}})},
+        "@/context/settings": {useSettings: () => ({display})},
+        "@/constants/platformIcons": load("constants/platformIcons.ts"),
+        "@/constants/genres.json": require("../constants/genres.json"),
+    });
+    const platforms = () => Metadata({platforms: ["PC", "Other", "unknown", "PC", "PlayStation 5"]}).props.children[1].props;
+    const genres = () => Metadata({genre: "Racing, Racing, Adventure"}).props.children[1];
+    assert.equal(platforms().children, "PC, Other, PlayStation 5");
+    const renderIcons = () => genres().type(genres().props).props.children;
+    const [row, space] = renderIcons();
+    assert.ok(space.props.style[0].height > 0);
+    assert.equal(space.props.children, "");
+    assert.equal(row.props.style.flexWrap, "wrap");
+    assert.equal(row.props.children.length, 2);
+    const racing = row.props.children[0].props;
+    assert.equal(racing.accessibilityLabel, "Racing");
+    const icon = racing.children;
+    assert.match(icon.type(icon.props).props.xml, /<svg.*#123456/);
+    racing.onPress();
+    assert.equal(renderIcons()[1].props.children, "Racing");
+    assert.equal(renderIcons()[1].props.style[0].height, space.props.style[0].height);
+    renderIcons()[0].props.children[0].props.onPress();
+    assert.equal(renderIcons()[1].props.children, "");
+    display.genreText = true;
+    assert.equal(genres().props.children, "Racing, Adventure");
+});

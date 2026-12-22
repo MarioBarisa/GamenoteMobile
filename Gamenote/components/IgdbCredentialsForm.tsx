@@ -13,19 +13,20 @@ export default function IgdbCredentialsForm({onSaved}: {onSaved: () => void}) {
     const [clientId, setClientId] = useState("");
     const [clientSecret, setClientSecret] = useState("");
     const [busy, setBusy] = useState(false);
-    const [error, setError] = useState(false);
+    const [error, setError] = useState("");
 
     async function save() {
         setBusy(true);
-        setError(false);
+        setError("");
         try {
             await saveIgdbCredentials(clientId, clientSecret);
             await refreshIgdbStatus();
             setClientId("");
             setClientSecret("");
             onSaved();
-        } catch {
-            setError(true);
+        } catch (failure) {
+            setError(failure instanceof Error && failure.message === "igdbCredentials" ? "ui.credentials" :
+                failure instanceof TypeError ? "ui.network" : "onboarding.localMode.saveError");
         } finally {
             setBusy(false);
         }
@@ -34,7 +35,7 @@ export default function IgdbCredentialsForm({onSaved}: {onSaved: () => void}) {
     return <>
         <Text style={{fontSize: 13, color: c.secondaryText}}>{t("onboarding.localMode.credentialsDescription")}</Text>
         <Pressable accessibilityRole="link" style={{minHeight: 44, justifyContent: "center"}}
-                   onPress={() => Linking.openURL("https://dev.twitch.tv/console/apps").catch(() => setError(true))}>
+                   onPress={() => Linking.openURL("https://dev.twitch.tv/console/apps").catch(() => setError("ui.service"))}>
             <Text style={{color: c.accent, fontWeight: "600"}}>{t("onboarding.localMode.developerConsole")}</Text>
         </Pressable>
         <ModalInput value={clientId} onChangeText={setClientId} editable={!busy} autoCapitalize="none" autoCorrect={false}
@@ -43,7 +44,7 @@ export default function IgdbCredentialsForm({onSaved}: {onSaved: () => void}) {
                    secureTextEntry textContentType="none" autoComplete="off" placeholderTextColor={c.secondaryText}
                    accessibilityLabel={t("onboarding.localMode.clientSecret")} placeholder={t("onboarding.localMode.clientSecret")}
                    style={{borderRadius: 10, padding: 12, minHeight: 44, fontSize: 16, color: c.text, backgroundColor: c.background}}/>
-        {error && <ModalText error>{t("onboarding.localMode.saveError")}</ModalText>}
+        {error && <ModalText error>{t(error)}</ModalText>}
         <ModalButton label={t("onboarding.localMode.save")} onPress={save} busy={busy}
                      disabled={!clientId.trim() || !clientSecret.trim()}/>
     </>;

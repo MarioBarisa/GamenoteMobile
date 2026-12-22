@@ -35,13 +35,18 @@ const scopeColors = {
 } as const;
 
 export default function ShareProfileModal() {
+    const {user} = useAuth();
+    if (!user) return null;
+    return <ShareProfileForm key={user.id} userId={user.id}/>;
+}
+
+function ShareProfileForm({userId}: {userId: string}) {
     const {t} = useTranslation();
     const {theme, themeColors} = useTheme();
     const completedGreen = STATUS_CONFIG.completed.bg;
     const categoryGreen = theme === "dark" ? completedGreen : "#217640";
-    const {session, user} = useAuth();
+    const {session} = useAuth();
     const {vibrationsEnabled} = useSettings();
-    const userId = user?.id;
     const router = useRouter();
     const [saved, setSaved] = useState<ShareSettings | null>(null);
     const [scope, setScope] = useState<ShareScope>("none");
@@ -54,7 +59,6 @@ export default function ShareProfileModal() {
     const [loadAttempt, setLoadAttempt] = useState(0);
 
     useEffect(() => {
-        if (!userId) return;
         const controller = new AbortController();
         loadShareSettings(userId, controller.signal).then(settings => {
             if (controller.signal.aborted) return;
@@ -71,7 +75,7 @@ export default function ShareProfileModal() {
     };
 
     const save = async () => {
-        if (!session || !saved || saving || scope === saved.share_scope) return;
+        if (session?.user.id !== userId || !saved || saving || scope === saved.share_scope) return;
         Keyboard.dismiss();
         if (!guard.begin()) return;
         setError("");

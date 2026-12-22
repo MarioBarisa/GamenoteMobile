@@ -1,3 +1,4 @@
+import {verifyPhoto} from "@/services/backupPhoto";
 import type {SQLiteDatabase, SQLiteBindValue} from "expo-sqlite";
 import * as FileSystem from "expo-file-system/legacy";
 import type {LocalTracker} from "@/common/ProgressSources";
@@ -99,14 +100,41 @@ const columns = {
 
 type Table = keyof typeof columns;
 
-function recordRows<T>(records: T[], other: T[] | undefined, id: (item: T) => string) {
+const positions = new WeakMap<object[], number[]>();
+
+function recordRows<T extends object>(records: T[], other: T[] | undefined, id: (item: T) => string) {
     const result: Row[] = [];
-    for (let index = 0; index < records.length; index++) {
-        const record = records[index];
-        if (record === other?.[index]) continue;
-        result.push([id(record), index, JSON.stringify(record)]);
+    const order = positions.get(records) ?? records.map((_, index) => index);
+    const unchanged = new Set(other);
+    const previousOrder = other && positions.get(other);
+    for (const [index, record] of records.entries()) {
+        if (unchanged.has(record) && previousOrder) continue;
+        result.push([id(record), order[index], JSON.stringify(record)]);
     }
     return result;
+}
+
+function prepareOrder<T extends object>(records: T[], previous: T[], id: (item: T) => string) {
+    if (records === previous) return true;
+    const old = positions.get(previous) ?? previous.map((_, i) => i);
+    positions.set(previous, old);
+    const byId = new Map(previous.map((item, index) => [id(item), old[index]]));
+    const order = records.map(item => byId.get(id(item)));
+    const first = order.findIndex(value => value !== undefined);
+    // Novi zapisi na početku ili kraju.
+    let next = first < 0 ? 0 : order[first]! - first;
+    const values: number[] = [];
+    for (const position of order) {
+        const value = position ?? next;
+        if (!Number.isSafeInteger(value) || value < next) {
+            positions.set(records, records.map((_, i) => i));
+            return false;
+        }
+        values.push(value);
+        next = value + 1;
+    }
+    positions.set(records, values);
+    return true;
 }
 
 function rows(table: Table, doc: LocalDocument, other?: LocalDocument): Row[] {
@@ -136,12 +164,18 @@ async function writeRows(db: SQLiteDatabase, doc: LocalDocument, previous?: Loca
     for (const table of Object.keys(columns) as Table[]) {
         if (previous && table !== "meta" && table !== "platforms" && doc[table] === previous[table]) continue;
         const [id, ...fields] = columns[table];
+        let stable = true;
+        if (previous) {
+            if (table === "games") stable = prepareOrder(doc.games, previous.games, game => game.db_id);
+            if (table === "groups") stable = prepareOrder(doc.groups, previous.groups, group => group.id);
+            if (table === "game_groups") stable = prepareOrder(doc.game_groups, previous.game_groups, link => link.id);
+        }
         const old = new Map<SQLiteBindValue, Row>();
         if (previous) {
-            for (const row of rows(table, previous, doc)) old.set(row[0], row);
+            for (const row of rows(table, previous, stable ? doc : undefined)) old.set(row[0], row);
         }
         const changes = [];
-        for (const row of rows(table, doc, previous)) {
+        for (const row of rows(table, doc, stable ? previous : undefined)) {
             const before = old.get(row[0]);
             if (!before || row.some((value, i) => value !== before[i])) changes.push(row);
             old.delete(row[0]);
@@ -163,8 +197,10 @@ async function writeRows(db: SQLiteDatabase, doc: LocalDocument, previous?: Loca
 }
 
 async function records<T>(db: SQLiteDatabase, table: "games" | "groups" | "game_groups"): Promise<T[]> {
-    const result = await db.getAllAsync<{data: string}>(`SELECT data FROM ${table} ORDER BY position`);
-    return result.map(row => JSON.parse(row.data));
+    const result = await db.getAllAsync<{data: string; position: number}>(`SELECT data, position FROM ${table} ORDER BY position`);
+    const records = result.map(row => JSON.parse(row.data));
+    positions.set(records, result.map(row => row.position));
+    return records;
 }
 
 async function readRows(db: SQLiteDatabase, current = DATABASE_VERSION): Promise<LocalDocument> {
@@ -391,7 +427,7 @@ export async function replaceDatabase(db: SQLiteDatabase, document: LocalDocumen
 
 export async function saveDatabase(db: SQLiteDatabase, document: LocalDocument, previous: LocalDocument,
     options: {replace?: boolean; source?: SQLiteDatabase; photos?: LocalPhotoWrite; posters?: Set<string>; avatar?: Uint8Array | null} = {}) {
-    validateLocalDocument(document);
+    validateLocalDocument(document, options.replace ? undefined : previous);
     let size = 0;
     let posters = options.posters ?? new Set<string>();
     let avatar = options.avatar;
@@ -427,5 +463,14 @@ export async function readBackup(db: SQLiteDatabase) {
     }
     const check = await db.getFirstAsync<{integrity_check: string}>("PRAGMA integrity_check");
     if (check?.integrity_check !== "ok" || await db.getFirstAsync("PRAGMA foreign_key_check")) throw new Error("localBackup");
+    if (current >= 3) {
+        const columns = ["SELECT data FROM screenshots"];
+        if (current >= 4) columns.push("SELECT data FROM posters", "SELECT avatar AS data FROM profile WHERE avatar IS NOT NULL");
+        for (const sql of columns) {
+            const large = await db.getFirstAsync(`SELECT 1 FROM (${sql}) WHERE length(data) > 12582912 LIMIT 1`);
+            if (large) throw new Error("localBackup");
+            for await (const row of db.getEachAsync<{data: Uint8Array}>(sql)) await verifyPhoto(row.data);
+        }
+    }
     return readRows(db, current);
 }

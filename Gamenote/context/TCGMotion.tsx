@@ -2,6 +2,7 @@ import {createContext, ReactNode, useCallback, useContext, useEffect, useMemo, u
 import {AccessibilityInfo, AppState} from "react-native";
 import {DeviceMotion} from "expo-sensors";
 import {cancelAnimation, Easing, SharedValue, useAnimatedStyle, useSharedValue, withTiming} from "react-native-reanimated";
+import {clearFoilTextures, preloadFoilTextures} from "@/services/foilTextures";
 import {useSettings} from "@/context/settings";
 
 type TCGMotionValue = {
@@ -61,6 +62,15 @@ export function TCGMotionProvider({children}: {children: ReactNode}) {
             if (cardCount.current === 0) setHasCards(false);
         };
     }, []);
+
+    useEffect(() => {
+        if (!tcgMode) clearFoilTextures();
+        else if (hasCards && appState === "active") void preloadFoilTextures();
+        const memory = AppState.addEventListener("memoryWarning", () => {
+            if (!hasCards || appState !== "active") clearFoilTextures();
+        });
+        return () => memory.remove();
+    }, [appState, hasCards, tcgMode]);
 
     useEffect(() => {
         const subscription = AppState.addEventListener("change", setAppState);

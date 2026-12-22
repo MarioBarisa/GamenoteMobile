@@ -1,1 +1,1 @@
-export {GameNotFoundError, useUserGames} from "@/context/UserGamesContext";
+export {GameNotFoundError, useUpdateGame, useUserGames} from "@/context/UserGamesContext";

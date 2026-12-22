@@ -1,4 +1,4 @@
-import {createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode} from "react";
+import {createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode} from "react";
 import {AppState} from "react-native";
 import {isCloudSourceAvailable} from "@/context/settings";
 import {useAuth} from "@/context/auth";
@@ -20,7 +20,6 @@ function useLibrary() {
     const {activeSource, document, storageError, requestMirrorRefresh} = useLocalMode();
     const isLocal = activeSource === "local";
     const userId = !isLocal && phase === "ready" ? session?.user.id : undefined;
-    const [demoGames, setDemoGames] = useState(PLACEHOLDER_GAMES);
 
     const subscribe = useCallback((listener: () => void) => {
         return userId ? onGamesChanged(userId, listener) : () => {};
@@ -40,7 +39,7 @@ function useLibrary() {
         }
         const unsubscribe = subscribeToGames(supabase, userId, force => {
             void refreshCloud(force, force);
-        });
+        }, requestMirrorRefresh);
         const foreground = AppState.addEventListener("change", state => {
             if (state === "active" && needsForegroundRefresh(userId)) void refreshCloud(true, true);
         });
@@ -48,12 +47,11 @@ function useLibrary() {
             foreground.remove();
             unsubscribe(!isCloudSourceAvailable());
         };
-    }, [isLocal, phase, userId, refreshCloud]);
+    }, [isLocal, phase, userId, refreshCloud, requestMirrorRefresh]);
 
     const refresh = useCallback(async () => {
         if (isLocal) await loadLocalData().catch(() => {});
         else if (userId) await refreshCloud(true);
-        else setDemoGames(PLACEHOLDER_GAMES);
     }, [isLocal, userId, refreshCloud]);
 
     const addGame = useCallback(async (game: Game, groupIds?: string[], photos?: LocalPhotoChanges) => {
@@ -69,17 +67,21 @@ function useLibrary() {
                 throw error;
             }
             const inserted = supabaseRowToGame(data);
+            if (!inserted.db_id) throw new Error("missingId");
             insertedId = inserted.db_id;
-            return games => games.some(item => item.db_id === inserted.db_id)
-                ? games.map(item => item.db_id === inserted.db_id ? inserted : item)
-                : [...games, inserted];
+            return {
+                id: inserted.db_id,
+                apply: games => games.some(item => item.db_id === inserted.db_id)
+                    ? games.map(item => item.db_id === inserted.db_id ? inserted : item)
+                    : [...games, inserted],
+            };
         });
         requestMirrorRefresh();
         return insertedId;
     }, [isLocal, userId, requestMirrorRefresh]);
 
-    const updateGame = useCallback(async (gameId: string, updates: Partial<Game>, groupChanges?: {add: string[]; remove: string[]}, photos?: LocalPhotoChanges): Promise<void> => {
-        if (isLocal) return updateLocalGame(gameId, updates, groupChanges, photos);
+    const updateGame = useCallback(async (gameId: string, updates: Partial<Game>, groupChanges?: {add: string[]; remove: string[]}, photos?: LocalPhotoChanges, original?: Game): Promise<void> => {
+        if (isLocal) return updateLocalGame(gameId, updates, groupChanges, photos, original);
         if (!userId) throw new Error("session");
 
         const row = partialGameToSupabaseRow(updates);
@@ -91,18 +93,15 @@ function useLibrary() {
                 throw updateError;
             }
             if (data?.length !== 1) throw new GameNotFoundError("Game not found");
-            const updated = new Map(data.map(row => [row.id, supabaseRowToGame(row)]));
-            return games => games.map(game => game.db_id ? updated.get(game.db_id) ?? game : game);
+            const updated = supabaseRowToGame(data[0]);
+            return {id: gameId, apply: games => games.map(game => game.db_id === gameId ? updated : game)};
         });
         requestMirrorRefresh();
     }, [isLocal, userId, requestMirrorRefresh]);
 
     const deleteGame = useCallback(async (gameId: string): Promise<void> => {
         if (isLocal) return deleteLocalGame(gameId);
-        if (!userId) {
-            setDemoGames(games => games.filter(game => game.db_id !== gameId && game.game_id !== gameId));
-            return;
-        }
+        if (!userId) throw new Error("session");
 
         await writeGames(userId, games => games.filter(game => game.db_id !== gameId), async signal => {
             const {data, error} = await supabase.from('games').delete()
@@ -110,26 +109,40 @@ function useLibrary() {
             if (error || data?.length !== 1) {
                 throw error ?? new Error('Game not deleted');
             }
-            return games => games.filter(game => game.db_id !== gameId);
+            return {id: gameId, apply: games => games.filter(game => game.db_id !== gameId)};
         });
         requestMirrorRefresh();
     }, [isLocal, userId, requestMirrorRefresh]);
 
-    let games = demoGames;
+    let games = PLACEHOLDER_GAMES;
     if (isLocal) games = document?.games ?? EMPTY_GAMES;
     else if (userId) games = snapshot?.games ?? EMPTY_GAMES;
 
     const isLoading = isLocal ? !document && !storageError : Boolean(userId && (snapshot?.isLoading ?? true));
     const error = isLocal ? (storageError ? "screens.localMode.storageError" : null) : snapshot?.error ?? null;
+    const confirmedGames = snapshot?.confirmed ?? games;
     return useMemo(() => ({
-        games, isLoading, error, addGame, updateGame, deleteGame, refresh,
-    }), [games, isLoading, error, addGame, updateGame, deleteGame, refresh]);
+        games, confirmedGames, isLoading, error, addGame, updateGame, deleteGame, refresh,
+    }), [games, confirmedGames, isLoading, error, addGame, updateGame, deleteGame, refresh]);
 }
 
 const UserGamesContext = createContext<ReturnType<typeof useLibrary> | null>(null);
 
+const UpdateGameContext = createContext<ReturnType<typeof useLibrary>["updateGame"] | null>(null);
+
 export function UserGamesProvider({children}: {children: ReactNode}) {
-    return <UserGamesContext.Provider value={useLibrary()}>{children}</UserGamesContext.Provider>;
+    const library = useLibrary();
+    return (
+        <UserGamesContext.Provider value={library}>
+            <UpdateGameContext.Provider value={library.updateGame}>{children}</UpdateGameContext.Provider>
+        </UserGamesContext.Provider>
+    );
+}
+
+export function useUpdateGame() {
+    const updateGame = useContext(UpdateGameContext);
+    if (!updateGame) throw new Error("UserGamesProvider is missing");
+    return updateGame;
 }
 
 export function useUserGames() {

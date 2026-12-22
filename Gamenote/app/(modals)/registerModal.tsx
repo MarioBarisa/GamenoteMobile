@@ -1,11 +1,10 @@
 import {useTheme} from "@/context/theme";
 import {screenContent} from "@/constants/layout";
 import {useRouter} from "expo-router";
-import {Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from "react-native";
+import {Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from "react-native";
 import {SymbolView} from "expo-symbols";
-import * as Haptics from "expo-haptics";
-import * as WebBrowser from "expo-web-browser";
-import {useState} from "react";
+import {useImpact} from "@/hooks/useImpact";
+import {useRef, useState} from "react";
 import {useTranslation} from "react-i18next";
 import {useAuth} from "@/context/auth";
 import LocalModeEntry from "@/components/LocalModeEntry";
@@ -27,6 +26,7 @@ interface ValidationErrors {
 }
 
 export default function RegisterModal() {
+    const impact = useImpact();
     const {t: tr} = useTranslation();
     const {theme, themeColors: t} = useTheme();
     const router = useRouter();
@@ -41,6 +41,7 @@ export default function RegisterModal() {
     const [errors, setErrors] = useState<ValidationErrors>({});
     const [tosAccepted, setTosAccepted] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
+    const submitting = useRef(false);
     const {signUp} = useAuth();
 
     const updateField = (field: keyof RegisterFormData, value: string) => {
@@ -114,30 +115,22 @@ export default function RegisterModal() {
             return;
         }
 
-        if (Platform.OS === 'ios') {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-        }
-
+        if (submitting.current) return;
+        submitting.current = true;
+        impact("medium");
         setIsLoading(true);
-        const result = await signUp(form.email, form.password, form.username);
-        setIsLoading(false);
-
-        if (result.success) {
-            Alert.alert(
-                tr('register.accountCreated'),
-                tr('register.welcomeMsg', {username: form.username}),
-                [
-                    {
-                        text: 'OK',
-                        onPress: () => router.back()
-                    }
-                ]
-            );
-        } else {
-            Alert.alert(
-                tr('register.errorTitle'),
-                result.error || ''
-            );
+        try {
+            const result = await signUp(form.email.trim(), form.password, form.username.trim());
+            if (!result.success) {
+                Alert.alert(tr('register.errorTitle'), tr(result.error));
+                return;
+            }
+            Alert.alert(tr('register.accountCreated'), tr('register.welcomeMsg', {username: form.username.trim()}));
+        } catch {
+            Alert.alert(tr('register.errorTitle'), tr('accountErrors.registration'));
+        } finally {
+            submitting.current = false;
+            setIsLoading(false);
         }
     };
 
@@ -288,47 +281,32 @@ export default function RegisterModal() {
                     </Text>
                 </Pressable>
                 <LocalModeEntry disabled={isLoading}/>
-                <Pressable
-                    onPress={() => {
-                        setTosAccepted(!tosAccepted);
-                        if (errors.tos) {
-                            setErrors(prev => ({...prev, tos: undefined}));
-                        }
-                    }}
-                    style={{flexDirection: "row", gap: 8, alignItems: "center"}}
-                    accessibilityLabel={tr('register.tosA11y')}
-                >
-                    <SymbolView
-                        name={tosAccepted ? "checkmark.square.fill" : "square"}
-                        style={{width: 22, height: 22}}
-                        tintColor={tosAccepted ? t.accent : t.secondaryText}
-                    />
-                    <Text style={{color: t.secondaryText, flexShrink: 1}}>
-                        {tr('register.termsPrefix')}{" "}
-                        <Text
-                            style={{textDecorationLine: "underline", color: t.accent}}
-                            onPress={() => WebBrowser.openBrowserAsync("https://gamenote.eu/tos")}
-                        >
-                            {tr('register.termsLink')}
-                        </Text>
-                        .
+                <View style={{flexDirection: "row", alignItems: "center", justifyContent: "center"}}>
+                    <Pressable accessibilityRole="checkbox" accessibilityState={{checked: tosAccepted}}
+                               accessibilityLabel={tr("register.tosA11y")} disabled={isLoading}
+                               style={{width: 44, height: 44, justifyContent: "center", alignItems: "center"}}
+                               onPress={() => {
+                                   setTosAccepted(!tosAccepted);
+                                   if (errors.tos) setErrors(prev => ({...prev, tos: undefined}));
+                               }}>
+                        <SymbolView name={tosAccepted ? "checkmark.square.fill" : "square"}
+                            size={21} tintColor={tosAccepted ? t.accent : t.secondaryText}/>
+                    </Pressable>
+                    <Text adjustsFontSizeToFit minimumFontScale={0.78} numberOfLines={1}
+                          style={{color: t.secondaryText, fontSize: 14, flexShrink: 1}}>
+                        {tr("register.termsPrefix")}{" "}
+                        <Text accessibilityRole="link" onPress={() => router.push("/settings/terms")}
+                              style={{textDecorationLine: "underline", color: t.accent}}>{tr("register.termsLink")}</Text>
+                        {" "}{tr("register.andLink")}{" "}
+                        <Text accessibilityRole="link" onPress={() => router.push("/settings/privacy")}
+                              style={{textDecorationLine: "underline", color: t.accent}}>{tr("register.privacyInline")}</Text>.
                     </Text>
-                </Pressable>
+                </View>
                 {errors.tos && (
                     <Text style={[styles.errorText, {color: '#ff3b30'}]}>
                         {errors.tos}
                     </Text>
                 )}
-                <Text style={{color: t.secondaryText, textAlign: 'center', fontSize: 13}}>
-                    {tr('register.privacyPrefix')}{" "}
-                    <Text
-                        style={{textDecorationLine: "underline", color: t.accent}}
-                        onPress={() => WebBrowser.openBrowserAsync("https://gamenote.eu/privacy")}
-                    >
-                        {tr('register.privacyLink')}
-                    </Text>
-                    .
-                </Text>
                 <Pressable
                     onPress={() => router.back()}
                     accessibilityLabel={tr("common.cancel")}

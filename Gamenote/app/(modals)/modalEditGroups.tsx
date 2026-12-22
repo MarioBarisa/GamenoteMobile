@@ -1,3 +1,4 @@
+import {parseParam} from "@/utils/catalog";
 import {useFormSave, useMembershipChanges, saveError} from "@/hooks/useFormSave";
 import {useLocalMode} from "@/context/localMode";
 import {screenContent} from "@/constants/layout";
@@ -7,7 +8,7 @@ import {ActivityIndicator, Alert, Platform, Pressable, FlatList, StyleSheet, Tex
 import type {Game} from "@/common/Game";
 import {Group} from "@/common/groups";
 import {SymbolView} from "expo-symbols";
-import * as Haptics from "expo-haptics";
+import {useImpact} from "@/hooks/useImpact";
 import {type ComponentRef, useRef, useState} from "react";
 import {useGroups} from "@/context/GroupsContext";
 import {useUserGames} from "@/hooks/useUserGames";
@@ -17,31 +18,26 @@ import SelectMenu from "@/components/SelectMenu";
 
 export default function ModalEditGroups() {
     const {t: tr} = useTranslation();
-    const {theme, themeColors: t} = useTheme()
-
+    const {themeColors: t} = useTheme();
     const params = useLocalSearchParams<{ group?: string }>();
-    const groupParam = params.group;
-
-
-    let group: Group | null = null;
-    try {
-        group = groupParam ? (JSON.parse(groupParam) as Group) : null;
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    } catch (e) {
-        group = null;
+    const {groups, isLoading} = useGroups();
+    const id = parseParam(params.group)?.id;
+    const group = typeof id === "string" && id ? groups.find(entry => entry.id === id) : undefined;
+    if (!group) {
+        if (isLoading) return <ActivityIndicator/>;
+        return <Text style={{color: t.text, padding: 16}}>{tr('editGroup.notFound')}</Text>;
     }
+    return <EditGroupForm key={group.id} original={group}/>;
+}
 
-    const original: Group = group ?? ({} as Group);
-
-    const [form, setForm] = useState<Partial<Group>>({
-        name: original.name,
-        type: original.type,
-        rating: original.rating,
-        created_at: original.created_at,
-    });
-
-    const {addGameToGroup, removeGameFromGroup, getGamesInGroup, updateGroup, removeGroup} = useGroups();
-    const gamesInGroup: string[] = group ? getGamesInGroup(group.id) : [];
+function EditGroupForm({original}: {original: Group}) {
+    const impact = useImpact();
+    const {t: tr} = useTranslation();
+    const {theme, themeColors: t} = useTheme();
+    const {membershipOperations, getGamesInGroup, updateGroup, removeGroup} = useGroups();
+    const [edits, setEdits] = useState<Partial<Group>>({});
+    const form = {...original, ...edits};
+    const gamesInGroup = getGamesInGroup(original.id);
     const {games: allGames} = useUserGames();
     const {activeSource} = useLocalMode();
 
@@ -69,12 +65,14 @@ export default function ModalEditGroups() {
         if (!save.begin()) return;
         const local = activeSource === "local";
         try {
-            await updateGroup(original.id, {name: form.name.trim(), type: form.type, rating: form.rating ?? null},
-                local ? {add, remove} : undefined);
-            await save.finish(local ? [] : [
-                ...remove.map(id => () => removeGameFromGroup(id, original.id)),
-                ...add.map(id => () => addGameToGroup(id, original.id)),
-            ]);
+            const changes: Partial<Group> = {};
+            if (form.name !== original.name) changes.name = form.name.trim();
+            if (form.type !== original.type) changes.type = form.type;
+            if ((form.rating ?? null) !== (original.rating ?? null)) changes.rating = form.rating ?? null;
+            if (local || Object.keys(changes).length) {
+                await updateGroup(original.id, changes, local ? {add, remove} : undefined);
+            }
+            await save.finish(local ? [] : membershipOperations("group_id", original.id, add, remove));
         } catch (error) {
             storageError(error);
         }
@@ -105,129 +103,132 @@ export default function ModalEditGroups() {
 
     const typeGroups = ["Collection", "Trilogy", "Franchise"];
 
-    const patch = (key: keyof Group, value: any) => setForm(prev => ({...prev, [key]: value}));
-
-    if (!group) {
-        return <Text style={{color: t.text, padding: 16}}>{tr('editGroup.notFound')}</Text>;
-    } else {
-        return (
-            <FlatList ref={list} pointerEvents={save.saving ? "none" : "auto"} keyboardDismissMode="interactive"
-                contentContainerStyle={[screenContent.form, {padding: 8}]}
-                style={{backgroundColor: t.backgroundModal}}
-                contentInsetAdjustmentBehavior="automatic"
-                automaticallyAdjustContentInsets={true}
-                keyboardShouldPersistTaps="handled"
-                automaticallyAdjustKeyboardInsets={true}
-                data={visibleGames}
-                keyExtractor={game => game.db_id ?? game.game_id}
-                ListHeaderComponent={
-                    <View style={styles.section}>
-                        {attempted && !form.name?.trim() && <Text accessibilityRole="alert" style={{color: t.destructive}}>{tr("addGroup.nameMissingMsg")}</Text>}
-                        <View style={{flexDirection: 'column', gap: 8, paddingVertical: 8}}>
-                            <View style={{flexDirection: 'row', gap: 8, paddingVertical: 8}}>
-                                <Text style={[styles.label, {color: t.text, paddingTop: 8}]}>{tr('editGroup.nameLabel')}</Text>
-                                <TextInput ref={nameInput} editable={!save.saving} style={[styles.titleInput, {
-                                    flex: 1,
-                                    color: t.text,
-                                    backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
-                                }]}
-                                           value={form.name ?? ''}
-                                           onChangeText={v => patch('name', v)}
-                                           placeholder={tr('editGroup.namePlaceholder')}
-                                           placeholderTextColor={t.secondaryText}
-                                           textAlignVertical="top"/>
-                            </View>
-                            <View style={{flexDirection: 'row', gap: 8, paddingVertical: 8}}>
-                                <Text style={[styles.label, {color: t.text}]}>{tr('editGroup.typeLabel')}</Text>
-                                <SelectMenu
-                                    label={form.type}
-                                    options={typeGroups.map(type => ({label: type, value: type}))}
-                                    selected={form.type}
-                                    onSelect={value => patch('type', value)}
-                                />
-                            </View>
-                            <View style={{flexDirection: 'row', gap: 8, paddingVertical: 8}}>
-                                <Text style={[styles.label, {color: t.text, paddingTop: 6}]}>{tr('editGroup.ratingLabel')}</Text>
-                                {[1, 2, 3, 4, 5].map(star => (
-                                    <Pressable key={star}
-                                               onPress={() => patch('rating', star === form.rating ? undefined : star)} //OCJENA GRUPE
-                                               hitSlop={8}>
-                                        <SymbolView
-                                            name={star <= (form.rating ?? 0) ? 'star.fill' : 'star'}
-                                            style={{width: 32, height: 32}}
-                                            tintColor={star <= (form.rating ?? 0) ? '#FF9F0A' : t.secondaryText}
-                                        />
-                                    </Pressable>
-                                ))}
-                            </View>
-                        </View>
-                        <View style={styles.gamesHeader}>
-                            <Text style={[styles.label, {color: t.text}]}>{tr('editGroup.gamesLabel')}</Text>
-                        </View>
-                    </View>
-                }
-                renderItem={({item: game}) => {
-                    const id = game.db_id ?? game.game_id;
-                    const isInGroup = isSelected(id);
-                    return (
-                        <Pressable
-                            onPress={() => {
-                                toggle(id);
-                                if (Platform.OS === 'ios') {
-                                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                                }
-                            }}
-                            style={[styles.gameRow, {
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                paddingVertical: 10,
-                                paddingHorizontal: 12,
-                                borderRadius: 10,
-                                backgroundColor: isInGroup
-                                    ? (theme === 'dark' ? '#1C3A2F' : '#D1FAE5')
-                                    : (theme === 'dark' ? '#2C2C2E' : '#E5E5EA'),
-                            }]}
-                        >
-                            <Text
-                                style={[{flexShrink: 1, fontSize: 14, fontWeight: "bold", color: t.text}]}>{game.title}{game.platform ? " · " + game.platform : ""}</Text>
-                            {isInGroup && <SymbolView name="checkmark" style={{width: 20, height: 20}}
-                                                      tintColor={t.accent}/>}
-                        </Pressable>
-                    );
-                }}
-                ListFooterComponent={
-                    <View style={styles.gamesFooter}>
-                        {allGames.length > 5 && (
-                            <Pressable
-                                onPress={() => setShowAll(prev => !prev)}
-                                style={{paddingVertical: 10, alignItems: 'center'}}
-                            >
-                                <Text style={{color: t.accent, flexShrink: 1, fontSize: 14, fontWeight: '600'}}>
-                                    {showAll ? tr('editGroup.showLess') : tr('editGroup.showMore', {count: allGames.length - 5})}
-                                </Text>
-                            </Pressable>
-                        )}
-                        <Pressable
-                            disabled={save.saving} onPress={handleSave}
-                            accessibilityLabel={tr('editGroup.saveA11y')}
-                            style={[styles.saveButton, {backgroundColor: t.accent}]}
-                        >
-                            {save.saving ? <ActivityIndicator color="#fff"/> : <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('editGroup.saveLabel')}</Text>}
-                        </Pressable>
-
-                        <Pressable
-                            disabled={save.saving} onPress={handleDelete}
-                            accessibilityLabel={tr('editGroup.deleteA11y')}
-                            style={[styles.saveButton, {backgroundColor: t.destructive}]}
-                        >
-                            <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('editGroup.deleteLabel')}</Text>
-                        </Pressable>
-                    </View>
-                }
-            />
-        )
+    function patch(key: keyof Group, value: Group[keyof Group]) {
+        setEdits(previous => {
+            const next = {...previous};
+            if (value === original[key]) delete next[key];
+            else Object.assign(next, {[key]: value});
+            return next;
+        });
     }
+
+    return (
+        <FlatList ref={list} pointerEvents={save.saving ? "none" : "auto"} keyboardDismissMode="interactive"
+            contentContainerStyle={[screenContent.form, {padding: 8}]}
+            style={{backgroundColor: t.backgroundModal}}
+            contentInsetAdjustmentBehavior="automatic"
+            automaticallyAdjustContentInsets={true}
+            keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets={true}
+            data={visibleGames}
+            keyExtractor={game => game.db_id ?? game.game_id}
+            ListHeaderComponent={
+                <View style={styles.section}>
+                    {attempted && !form.name?.trim() && <Text accessibilityRole="alert" style={{color: t.destructive}}>{tr("addGroup.nameMissingMsg")}</Text>}
+                    <View style={{flexDirection: 'column', gap: 8, paddingVertical: 8}}>
+                        <View style={{flexDirection: 'row', gap: 8, paddingVertical: 8}}>
+                            <Text style={[styles.label, {color: t.text, paddingTop: 8}]}>{tr('editGroup.nameLabel')}</Text>
+                            <TextInput ref={nameInput} editable={!save.saving} style={[styles.titleInput, {
+                                flex: 1,
+                                color: t.text,
+                                backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
+                            }]}
+                                       value={form.name ?? ''}
+                                       onChangeText={v => patch('name', v)}
+                                       placeholder={tr('editGroup.namePlaceholder')}
+                                       placeholderTextColor={t.secondaryText}
+                                       textAlignVertical="top"/>
+                        </View>
+                        <View style={{flexDirection: 'row', gap: 8, paddingVertical: 8}}>
+                            <Text style={[styles.label, {color: t.text}]}>{tr('editGroup.typeLabel')}</Text>
+                            <SelectMenu
+                                label={form.type}
+                                options={typeGroups.map(type => ({label: type, value: type}))}
+                                selected={form.type}
+                                onSelect={value => patch('type', value)}
+                            />
+                        </View>
+                        <View style={{flexDirection: 'row', gap: 8, paddingVertical: 8}}>
+                            <Text style={[styles.label, {color: t.text, paddingTop: 6}]}>{tr('editGroup.ratingLabel')}</Text>
+                            {[1, 2, 3, 4, 5].map(star => (
+                                <Pressable key={star}
+                                           onPress={() => patch('rating', star === form.rating ? null : star)}
+                                           hitSlop={8}>
+                                    <SymbolView
+                                        name={star <= (form.rating ?? 0) ? 'star.fill' : 'star'}
+                                        style={{width: 32, height: 32}}
+                                        tintColor={star <= (form.rating ?? 0) ? '#FF9F0A' : t.secondaryText}
+                                    />
+                                </Pressable>
+                            ))}
+                        </View>
+                    </View>
+                    <View style={styles.gamesHeader}>
+                        <Text style={[styles.label, {color: t.text}]}>{tr('editGroup.gamesLabel')}</Text>
+                    </View>
+                </View>
+            }
+            renderItem={({item: game}) => {
+                const id = game.db_id ?? game.game_id;
+                const isInGroup = isSelected(id);
+                return (
+                    <Pressable
+                        onPress={() => {
+                            toggle(id);
+                            if (Platform.OS === 'ios') {
+                                impact("light");
+                            }
+                        }}
+                        style={[styles.gameRow, {
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            paddingVertical: 10,
+                            paddingHorizontal: 12,
+                            borderRadius: 10,
+                            backgroundColor: isInGroup
+                                ? (theme === 'dark' ? '#1C3A2F' : '#D1FAE5')
+                                : (theme === 'dark' ? '#2C2C2E' : '#E5E5EA'),
+                        }]}
+                    >
+                        <Text
+                            style={[{flexShrink: 1, fontSize: 14, fontWeight: "bold", color: t.text}]}>{game.title}{game.platform ? " · " + game.platform : ""}</Text>
+                        {isInGroup && <SymbolView name="checkmark" style={{width: 20, height: 20}}
+                                                  tintColor={t.accent}/>}
+                    </Pressable>
+                );
+            }}
+            ListFooterComponent={
+                <View style={styles.gamesFooter}>
+                    {allGames.length > 5 && (
+                        <Pressable
+                            onPress={() => setShowAll(prev => !prev)}
+                            style={{paddingVertical: 10, alignItems: 'center'}}
+                        >
+                            <Text style={{color: t.accent, flexShrink: 1, fontSize: 14, fontWeight: '600'}}>
+                                {showAll ? tr('editGroup.showLess') : tr('editGroup.showMore', {count: allGames.length - 5})}
+                            </Text>
+                        </Pressable>
+                    )}
+                    <Pressable
+                        disabled={save.saving} onPress={handleSave}
+                        accessibilityLabel={tr('editGroup.saveA11y')}
+                        style={[styles.saveButton, {backgroundColor: t.accent}]}
+                    >
+                        {save.saving ? <ActivityIndicator color="#fff"/> : <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('editGroup.saveLabel')}</Text>}
+                    </Pressable>
+
+                    <Pressable
+                        disabled={save.saving} onPress={handleDelete}
+                        accessibilityLabel={tr('editGroup.deleteA11y')}
+                        style={[styles.saveButton, {backgroundColor: t.destructive}]}
+                    >
+                        <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('editGroup.deleteLabel')}</Text>
+                    </Pressable>
+                </View>
+            }
+        />
+    );
 }
 
 const styles = StyleSheet.create({

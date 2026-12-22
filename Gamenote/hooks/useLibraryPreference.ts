@@ -1,4 +1,4 @@
-import {useEffect, useState} from "react";
+import {useCallback, useEffect, useState} from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {useAuth} from "@/context/auth";
 import {useLocalMode} from "@/context/localMode";
@@ -9,13 +9,13 @@ export function libraryKey(owner: string, setting: string) {
 
 const pendingRemoval = new Set<string>();
 
-export async function clearLibraryPreferences(owner: string) {
-    const keys = ["sort", "igdb", "rawg"].map(name => libraryKey(owner, name));
+export async function clearLibraryPreferences(owner: string, searchOnly = false) {
+    const settings = searchOnly ? ["igdb", "rawg"] : ["sort", "igdb", "rawg"];
+    const keys = settings.map(name => libraryKey(owner, name));
     try {
         await AsyncStorage.multiRemove(keys);
         for (const key of keys) pendingRemoval.delete(key);
     } catch (error) {
-        if (owner !== "local") return;
         for (const key of keys) pendingRemoval.add(key);
         throw error;
     }
@@ -39,10 +39,10 @@ export function useLibraryPreference(setting: string) {
         }).catch(() => {});
         return () => {active = false;};
     }, [key, scope]);
-    function save(value: string) {
+    const save = useCallback((value: string) => {
         pendingRemoval.delete(key);
         setStored({scope, value});
         void AsyncStorage.setItem(key, value).catch(() => {});
-    }
+    }, [key, scope]);
     return {scope, value: stored.scope === scope ? stored.value : "", save};
 }

@@ -226,6 +226,22 @@ test("Dovršetak Recapa vrijedi samo za isti profil, izvor i izdanje", async () 
     assert.equal(map.get(key + ".completed"), "1");
 });
 
+test("Brisanje računa čisti samo njegova cloud izdanja Recapa", async () => {
+    const values = new Map();
+    const {markRecapCompleted, clearCloudRecap, recapCompleted} = load("notice", {"@react-native-async-storage/async-storage": {
+        getItem: async key => values.get(key),
+        setItem: async (key, value) => values.set(key, value),
+        getAllKeys: async () => [...values.keys()],
+        multiRemove: async keys => keys.forEach(key => values.delete(key)),
+    }});
+    const preview = {...cloud, preview: true};
+    const other = {...cloud, owner: "user2"};
+    for (const profile of [cloud, preview, local, other]) markRecapCompleted(editionKey(profile));
+    await clearCloudRecap(cloud.owner);
+    for (const profile of [cloud, preview]) assert.equal(await recapCompleted(editionKey(profile)), false);
+    for (const profile of [local, other]) assert.equal(await recapCompleted(editionKey(profile)), true);
+});
+
 test("Banner koristi boje izdanja i isti naslov u pretpregledu, a Profil ostaje dostupan", () => {
     const React = require("react");
     const {renderToStaticMarkup} = require("react-dom/server");

@@ -12,4 +12,4 @@ const extra = (Constants.expoConfig?.extra ?? {}) as Record<string, number[]>;
 
 export const SUPABASE_URL = deobfuscate(extra.supabaseUrlObfuscated ?? []);
 export const SUPABASE_ANON_KEY = deobfuscate(extra.supabaseAnonKeyObfuscated ?? []);
-export const RAWG_API_KEY = deobfuscate(extra.rawgApiKeyObfuscated ?? []);
+export const GAMENOTE_API_KEY = deobfuscate(extra.catalogKeyObfuscated ?? extra.rawgApiKeyObfuscated ?? []);

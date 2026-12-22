@@ -1,30 +1,35 @@
-import {modalOrientations} from "@/constants/layout";
+import {imageKey, type GalleryItem} from "@/hooks/useLocalScreenshots";
+import GalleryPhoto from "@/components/GalleryPhoto";
+import {Link, router, Stack} from "expo-router";
 import {useGamePresentation} from "@/context/localMode";
-import {useCallback, useEffect, useLayoutEffect, useRef, useState} from "react";
+import {memo, useCallback, useEffect, useLayoutEffect, useRef, useState} from "react";
 import {
-    ActivityIndicator, Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text,
-    useWindowDimensions, View, type GestureResponderEvent, type ScrollViewInstance, type ViewInstance,
+    ActivityIndicator, Alert, Animated, useAnimatedValue, ScrollView, Pressable, FlatList, StyleSheet, Text,
+    useWindowDimensions, View, type GestureResponderEvent, type ScrollViewInstance,
 } from "react-native";
-import {Image} from "expo-image";
 import {SymbolView} from "expo-symbols";
 import {StatusBar} from "expo-status-bar";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {useTranslation} from "react-i18next";
-import {GestureDetector, GestureHandlerRootView, useTapGesture} from "react-native-gesture-handler";
-import {gallerySwipe} from "@/utils/gallerySwipe";
+import {exportPhoto} from "@/services/galleryExport";
 import {useTheme} from "@/context/theme";
 
-type Props = {images: string[]; initialIndex: number; onClose: () => void};
+type Props = {images: GalleryItem[]; initialIndex: number; onSelect: (index: number) => void};
 type ImageSize = {width: number; height: number};
 
 const THUMBNAIL_WIDTH = 64;
 const THUMBNAIL_GAP = 8;
 
-function clamp(value: number, limit: number) {
-    return Math.max(-limit, Math.min(value, limit));
+function LoadingIndicator() {
+    const [visible, setVisible] = useState(false);
+    useEffect(() => {
+        const timer = setTimeout(() => setVisible(true), 180);
+        return () => clearTimeout(timer);
+    }, []);
+    return visible ? <ActivityIndicator pointerEvents="none" style={StyleSheet.absoluteFill} color="#FFFFFF"/> : null;
 }
 
-function GalleryImage({uri, label, onLoad}: {uri: string; label: string; onLoad: (size: ImageSize) => void}) {
+function GalleryImage({uri, label, onLoad}: {uri: GalleryItem; label: string; onLoad: (size: ImageSize) => void}) {
     const {isLocal} = useGamePresentation();
     const {t: tr} = useTranslation();
     const [loading, setLoading] = useState(true);
@@ -32,9 +37,9 @@ function GalleryImage({uri, label, onLoad}: {uri: string; label: string; onLoad:
     const [attempt, setAttempt] = useState(0);
     return (
         <View style={styles.image}>
-            <Image
+            <GalleryPhoto
                 key={attempt}
-                source={{uri}}
+                item={uri}
                 style={styles.image}
                 contentFit="contain"
                 cachePolicy={isLocal ? "memory" : "memory-disk"}
@@ -43,9 +48,9 @@ function GalleryImage({uri, label, onLoad}: {uri: string; label: string; onLoad:
                     onLoad(source);
                     setLoading(false);
                 }}
-                onError={() => {setLoading(false); setFailed(true);}}
+                onFailure={() => {setLoading(false); setFailed(true);}}
             />
-            {loading && <ActivityIndicator pointerEvents="none" style={StyleSheet.absoluteFill} color="#FFFFFF"/>}
+            {loading && <LoadingIndicator/>}
             {failed && (
                 <View style={styles.error} pointerEvents="box-none">
                     <Pressable accessibilityRole="button" style={styles.retry} onPress={() => {
@@ -62,305 +67,167 @@ function GalleryImage({uri, label, onLoad}: {uri: string; label: string; onLoad:
     );
 }
 
-export default function ImageGallery({images: initialImages, initialIndex, onClose}: Props) {
+type PageProps = ImageSize & {
+    item: GalleryItem;
+    label: string;
+    onZoom?: (zoomed: boolean) => void;
+    onTap: () => void;
+};
+
+const GalleryPage = memo(function GalleryPage({item, label, width, height, onZoom, onTap}: PageProps) {
+    const scroll = useRef<ScrollViewInstance>(null);
+    const zoomed = useRef(false);
+    const singleTap = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(() => () => {
+        if (singleTap.current) clearTimeout(singleTap.current);
+    }, []);
+    const [ratio, setRatio] = useState(16 / 9);
+    const imageWidth = Math.min(width, height * ratio);
+    const imageHeight = imageWidth / ratio;
+
+    function tap({nativeEvent}: GestureResponderEvent) {
+        if (!singleTap.current) {
+            singleTap.current = setTimeout(() => {
+                singleTap.current = null;
+                onTap();
+            }, 240);
+            return;
+        }
+        clearTimeout(singleTap.current);
+        singleTap.current = null;
+        const {locationX, locationY} = nativeEvent;
+        const w = width / 3;
+        const h = height / 3;
+        scroll.current?.scrollResponderZoomTo(zoomed.current
+            ? {x: 0, y: 0, width, height}
+            : {
+                x: Math.max(0, Math.min(locationX - w / 2, imageWidth - w)),
+                y: Math.max(0, Math.min(locationY - h / 2, imageHeight - h)),
+                width: w, height: h,
+            });
+    }
+
+    return (
+        <ScrollView ref={scroll} style={{width, height}} centerContent contentInsetAdjustmentBehavior="never"
+                    minimumZoomScale={1} maximumZoomScale={5} showsHorizontalScrollIndicator={false}
+                    showsVerticalScrollIndicator={false} alwaysBounceVertical={false} alwaysBounceHorizontal={false}
+                    scrollEventThrottle={32} onScroll={({nativeEvent}) => {
+                        const next = (nativeEvent.zoomScale ?? 1) > 1.01;
+                        if (next === zoomed.current) return;
+                        zoomed.current = next;
+                        onZoom?.(next);
+                    }}>
+            <Pressable accessible={false} onPress={tap} style={{width: imageWidth, height: imageHeight}}>
+                <GalleryImage uri={item} label={label} onLoad={size => {
+                    if (size.width > 0 && size.height > 0) setRatio(size.width / size.height);
+                }}/>
+            </Pressable>
+        </ScrollView>
+    );
+});
+
+export default function ImageGallery({images, initialIndex, onSelect}: Props) {
     const {isLocal} = useGamePresentation();
     const {t: tr} = useTranslation();
     const {accent} = useTheme();
     const insets = useSafeAreaInsets();
-    const windowDimensions = useWindowDimensions();
-    const [viewport, setViewport] = useState({x: 0, y: 0, width: windowDimensions.width, height: windowDimensions.height});
-    const {width, height} = viewport;
-    const stageRef = useRef<ViewInstance>(null);
-    const thumbnailsRef = useRef<ScrollViewInstance>(null);
+    const {width: screenWidth, height: screenHeight} = useWindowDimensions();
+    const [{width, height}, setViewport] = useState({width: screenWidth, height: screenHeight});
+    const thumbnailsRef = useRef<FlatList<GalleryItem>>(null);
     const [thumbnailViewportWidth, setThumbnailViewportWidth] = useState(0);
-    const [images] = useState(initialImages);
+    const pages = useRef<FlatList<GalleryItem>>(null);
     const [index, setIndex] = useState(initialIndex);
-    const sizes = useRef<Record<string, ImageSize>>({});
-    const [motion] = useState(() => ({
-        page: new Animated.Value(-initialIndex * width), dismiss: new Animated.Value(0),
-        scale: new Animated.Value(1), x: new Animated.Value(0), y: new Animated.Value(0),
-        visibility: new Animated.Value(0),
-    }));
-    const closing = useRef(false);
-    const movement = useRef({dx: 0, dy: 0, vx: 0, vy: 0, lastX: 0, lastY: 0, time: 0});
-    const gesture = useRef({
-        scale: 1, x: 0, y: 0, startScale: 1, startX: 0, startY: 0,
-        touchX: 0, touchY: 0, focalX: 0, focalY: 0, distance: 0,
-        pinching: false, hadPinch: false, busy: false, axis: "",
-    });
+    const [zoomed, setZoomed] = useState(false);
+    const [resetZoom, setResetZoom] = useState(0);
+    const [controlsVisible, setControlsVisible] = useState(true);
+    const opacity = useAnimatedValue(1);
+    const download = useRef<AbortController | null>(null);
+    const [saving, setSaving] = useState(false);
+    useEffect(() => () => download.current?.abort(), []);
 
+    async function savePhoto(event: GestureResponderEvent) {
+        if (download.current) return;
+        const controller = new AbortController();
+        download.current = controller;
+        setSaving(true);
+        try {
+            await exportPhoto(images[index], controller.signal, event.nativeEvent.target);
+        } catch {
+            if (!controller.signal.aborted) Alert.alert(tr("gallery.saveError"));
+        } finally {
+            download.current = null;
+            if (!controller.signal.aborted) setSaving(false);
+        }
+    }
+
+    const toggleControls = useCallback(() => setControlsVisible(visible => !visible), []);
     useEffect(() => {
-        const animation = Animated.timing(motion.visibility, {
-            toValue: 1, duration: 180, easing: Easing.out(Easing.cubic), useNativeDriver: true,
-        });
-        animation.start();
-        return () => animation.stop();
-    }, [motion]);
+        Animated.timing(opacity, {toValue: controlsVisible ? 1 : 0, duration: 160, useNativeDriver: true}).start();
+    }, [controlsVisible, opacity]);
 
-    useLayoutEffect(() => {
-        motion.page.setValue(-index * width);
-        motion.dismiss.setValue(0);
-        motion.scale.setValue(1);
-        motion.x.setValue(0);
-        motion.y.setValue(0);
-        Object.assign(gesture.current, {scale: 1, x: 0, y: 0, busy: false});
-    }, [index, width, height, motion]);
+    function selectPage(next: number) {
+        if (next < 0 || next >= images.length || next === index) return;
+        setIndex(next);
+        setZoomed(false);
+        onSelect(next);
+    }
+
+    function selectThumbnail(next: number) {
+        if (zoomed) {
+            setResetZoom(value => value + 1);
+            setZoomed(false);
+        }
+        pages.current?.scrollToOffset({offset: next * width, animated: false});
+        selectPage(next);
+    }
 
     const centerActiveThumbnail = useCallback(() => {
         if (thumbnailViewportWidth <= 0) return;
         const contentWidth = images.length * (THUMBNAIL_WIDTH + THUMBNAIL_GAP) - THUMBNAIL_GAP + 32;
         const center = 16 + index * (THUMBNAIL_WIDTH + THUMBNAIL_GAP) + THUMBNAIL_WIDTH / 2;
         const offset = Math.max(0, Math.min(center - thumbnailViewportWidth / 2, contentWidth - thumbnailViewportWidth));
-        thumbnailsRef.current?.scrollTo({x: offset, animated: true});
+        thumbnailsRef.current?.scrollToOffset({offset, animated: true});
     }, [images.length, index, thumbnailViewportWidth]);
 
     useLayoutEffect(centerActiveThumbnail, [centerActiveThumbnail]);
 
-    function selectThumbnail(target: number) {
-        if (closing.current || gesture.current.busy) return;
-        if (target !== index) {
-            gesture.current.busy = true;
-            setIndex(target);
-            return;
-        }
-        motion.scale.setValue(1);
-        motion.x.setValue(0);
-        motion.y.setValue(0);
-        Object.assign(gesture.current, {scale: 1, x: 0, y: 0});
-    }
-
-    function animate(value: Animated.Value, toValue: number) {
-        return Animated.timing(value, {toValue, duration: 200, useNativeDriver: true});
-    }
-
-    function closeGallery(dragOffset = 0) {
-        if (closing.current) return;
-        closing.current = true;
-        motion.page.stopAnimation();
-        motion.dismiss.stopAnimation();
-        motion.scale.stopAnimation();
-        motion.x.stopAnimation();
-        motion.y.stopAnimation();
-        gesture.current.busy = true;
-        const config = {duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: true};
-        const animations = [Animated.timing(motion.visibility, {...config, toValue: 0})];
-        if (dragOffset !== 0) {
-            animations.push(Animated.timing(motion.dismiss, {
-                ...config,
-                toValue: dragOffset + Math.sign(dragOffset) * Math.min(height * 0.12, 80),
-            }));
-        }
-        Animated.parallel(animations).start(({finished}) => {
-            if (finished) onClose();
-            else {
-                closing.current = false;
-                gesture.current.busy = false;
-            }
-        });
-    }
-
-    function limits(scale: number) {
-        const size = sizes.current[images[index]];
-        const ratio = size ? size.width / size.height : width / height;
-        const imageWidth = Math.min(width, height * ratio);
-        return {
-            x: Math.max(0, (imageWidth * scale - width) / 2),
-            y: Math.max(0, (imageWidth / ratio * scale - height) / 2),
-        };
-    }
-
-    function settle() {
-        gesture.current.busy = true;
-        Animated.parallel([animate(motion.page, -index * width), animate(motion.dismiss, 0)]).start(() => {
-            gesture.current.busy = false;
-        });
-    }
-
-    function changePage(direction: number) {
-        if (index + direction < 0 || index + direction >= images.length) return;
-        gesture.current.busy = true;
-        animate(motion.page, -(index + direction) * width).start(({finished}) => {
-            if (finished) setIndex(index + direction);
-            else gesture.current.busy = false;
-        });
-    }
-
-    function beginPinch(event: GestureResponderEvent) {
-        const [first, second] = event.nativeEvent.touches;
-        if (!second) return;
-        const state = gesture.current;
-        state.pinching = true;
-        state.hadPinch = true;
-        state.startScale = state.scale;
-        state.startX = state.x;
-        state.startY = state.y;
-        state.distance = Math.max(1, Math.hypot(second.pageX - first.pageX, second.pageY - first.pageY));
-        state.focalX = (first.pageX + second.pageX) / 2 - viewport.x - width / 2;
-        state.focalY = (first.pageY + second.pageY) / 2 - viewport.y - height / 2;
-        motion.page.setValue(-index * width);
-        motion.dismiss.setValue(0);
-    }
-
-    const doubleTap = useTapGesture({
-        numberOfTaps: 2,
-        maxDistance: 10,
-        disableReanimated: true,
-        cancelsJSResponder: false,
-        cancelsTouchesInView: false,
-        onActivate: (event) => {
-            const state = gesture.current;
-            if (closing.current || state.busy) return;
-            state.scale = state.scale > 1 ? 1 : 3;
-            const bounds = limits(state.scale);
-            state.x = state.scale === 1 ? 0 : clamp((width / 2 - event.x) * 2, bounds.x);
-            state.y = state.scale === 1 ? 0 : clamp((height / 2 - event.y) * 2, bounds.y);
-            state.busy = true;
-            Animated.parallel([animate(motion.scale, state.scale), animate(motion.x, state.x), animate(motion.y, state.y)]).start(() => {
-                state.busy = false;
-            });
-        },
-    });
-
-    const responder = {
-        onStartShouldSetResponder: () => !closing.current && !gesture.current.busy,
-        onMoveShouldSetResponder: () => !closing.current && !gesture.current.busy,
-        onResponderTerminationRequest: () => false,
-        onResponderGrant: (event: GestureResponderEvent) => {
-            const state = gesture.current;
-            const touch = event.nativeEvent.touches[0];
-            Object.assign(movement.current, {dx: 0, dy: 0, vx: 0, vy: 0, lastX: touch.pageX, lastY: touch.pageY, time: event.nativeEvent.timestamp});
-            state.axis = "";
-            state.hadPinch = false;
-            state.pinching = false;
-            state.startX = state.x;
-            state.startY = state.y;
-            state.touchX = touch.pageX;
-            state.touchY = touch.pageY;
-            if (event.nativeEvent.touches.length > 1) beginPinch(event);
-        },
-        onResponderMove: (event: GestureResponderEvent) => {
-            if (closing.current) return;
-            const state = gesture.current;
-            const [first, second] = event.nativeEvent.touches;
-            if (!first) return;
-            const move = movement.current;
-            const elapsed = Math.max(1, event.nativeEvent.timestamp - move.time);
-            move.dx = first.pageX - state.touchX;
-            move.dy = first.pageY - state.touchY;
-            move.vx = (first.pageX - move.lastX) / elapsed;
-            move.vy = (first.pageY - move.lastY) / elapsed;
-            move.lastX = first.pageX;
-            move.lastY = first.pageY;
-            move.time = event.nativeEvent.timestamp;
-            if (second) {
-                if (!state.pinching) beginPinch(event);
-                const distance = Math.hypot(second.pageX - first.pageX, second.pageY - first.pageY);
-                state.scale = Math.max(1, Math.min(5, state.startScale * distance / state.distance));
-                const change = state.scale / state.startScale;
-                const bounds = limits(state.scale);
-                state.x = clamp((first.pageX + second.pageX) / 2 - viewport.x - width / 2 - (state.focalX - state.startX) * change, bounds.x);
-                state.y = clamp((first.pageY + second.pageY) / 2 - viewport.y - height / 2 - (state.focalY - state.startY) * change, bounds.y);
-                motion.scale.setValue(state.scale);
-                motion.x.setValue(state.x);
-                motion.y.setValue(state.y);
-                return;
-            }
-            if (state.pinching) {
-                state.pinching = false;
-                state.startX = state.x;
-                state.startY = state.y;
-                state.touchX = first.pageX;
-                state.touchY = first.pageY;
-            }
-            if (state.scale > 1) {
-                const bounds = limits(state.scale);
-                state.x = clamp(state.startX + first.pageX - state.touchX, bounds.x);
-                state.y = clamp(state.startY + first.pageY - state.touchY, bounds.y);
-                motion.x.setValue(state.x);
-                motion.y.setValue(state.y);
-                return;
-            }
-            if (state.hadPinch) return;
-            // Jedan pokret ima samo jednu namjenu
-            if (!state.axis && Math.max(Math.abs(move.dx), Math.abs(move.dy)) > 8) {
-                state.axis = Math.abs(move.dx) > Math.abs(move.dy) ? "horizontal" : "vertical";
-            }
-            if (state.axis === "horizontal") {
-                const atEdge = (move.dx > 0 && index === 0) || (move.dx < 0 && index === images.length - 1);
-                motion.page.setValue(-index * width + move.dx * (atEdge ? 0.2 : 1));
-            } else if (state.axis === "vertical") {
-                motion.dismiss.setValue(move.dy);
-            }
-        },
-        onResponderRelease: (event: GestureResponderEvent) => {
-            if (closing.current) return;
-            const move = movement.current;
-            const state = gesture.current;
-            if (state.hadPinch) return;
-            if (Math.abs(move.dx) < 8 && Math.abs(move.dy) < 8) return;
-            if (state.scale > 1) return;
-            // Zanemari brzinu nakon zadržavanja prsta
-            if (event.nativeEvent.timestamp - move.time > 100) {
-                move.vx = 0;
-                move.vy = 0;
-            }
-            const action = gallerySwipe({...move, dx: state.axis === "vertical" ? 0 : move.dx, dy: state.axis === "horizontal" ? 0 : move.dy, width, height, index, count: images.length});
-            if (action === "next") changePage(1);
-            else if (action === "previous") changePage(-1);
-            else if (action === "close") closeGallery(move.dy);
-            else settle();
-        },
-        onResponderTerminate: () => {
-            if (!closing.current) settle();
-        },
-    };
-
-    const dragOpacity = motion.dismiss.interpolate({inputRange: [-height, 0, height], outputRange: [0, 1, 0], extrapolate: "clamp"});
-    const opacity = Animated.multiply(dragOpacity, motion.visibility);
-    const footerDragOpacity = motion.dismiss.interpolate({inputRange: [-80, 0, 80], outputRange: [0, 1, 0], extrapolate: "clamp"});
-    const footerOpacity = Animated.multiply(footerDragOpacity, motion.visibility);
-    const dragScale = motion.dismiss.interpolate({inputRange: [-height, 0, height], outputRange: [0.88, 1, 0.88], extrapolate: "clamp"});
-    const transitionScale = motion.visibility.interpolate({inputRange: [0, 1], outputRange: [0.96, 1]});
     return (
-        <Modal visible transparent animationType="none" presentationStyle="overFullScreen"
-               supportedOrientations={modalOrientations} onRequestClose={() => closeGallery()}>
-            <GestureHandlerRootView style={styles.root}>
-                <StatusBar style="light"/>
-                <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.backdrop, {opacity}]}/>
-                <GestureDetector gesture={doubleTap}>
-                    <View
-                        ref={stageRef}
-                        testID="image-gallery-stage"
-                        style={styles.stage}
-                        onLayout={() => stageRef.current?.measureInWindow((x, y, stageWidth, stageHeight) => {
-                            if (stageWidth <= 0 || stageHeight <= 0) return;
-                            setViewport(previous => previous.x === x && previous.y === y && previous.width === stageWidth && previous.height === stageHeight
-                                ? previous
-                                : {x, y, width: stageWidth, height: stageHeight});
-                        })}
-                        {...responder}
-                    >
-                        <Animated.View style={[styles.image, {opacity: motion.visibility, transform: [{scale: Animated.multiply(dragScale, transitionScale)}]}]}>
-                            <Animated.View style={{width: width * images.length, height, transform: [{translateX: motion.page}, {translateY: motion.dismiss}]}}>
-                                {[index - 1, index, index + 1].map((pageIndex) => (
-                                    <View key={pageIndex} style={{position: "absolute", left: pageIndex * width, top: 0, width, height}}>
-                                        {images[pageIndex] && (
-                                            <Animated.View style={[styles.image, pageIndex === index && {transform: [{translateX: motion.x}, {translateY: motion.y}, {scale: motion.scale}]}]}>
-                                                <GalleryImage
-                                                    uri={images[pageIndex]}
-                                                    label={tr("gallery.position", {index: pageIndex + 1, count: images.length})}
-                                                    onLoad={(size) => {if (size.width > 0 && size.height > 0) sizes.current[images[pageIndex]] = size;}}
-                                                />
-                                            </Animated.View>
-                                        )}
-                                    </View>
-                                ))}
-                            </Animated.View>
-                        </Animated.View>
-                    </View>
-                </GestureDetector>
-                <Animated.View pointerEvents="box-none" testID="image-gallery-footer" style={[styles.footer, {left: insets.left, right: insets.right, paddingBottom: Math.max(8, insets.bottom), opacity: footerOpacity}]}>
-                    <ScrollView
+        <View style={styles.root} onAccessibilityEscape={router.back} onLayout={({nativeEvent}) => {
+            const next = nativeEvent.layout;
+            if (next.width > 0 && next.height > 0 && (width !== next.width || height !== next.height)) {
+                setZoomed(false);
+                setViewport({width: next.width, height: next.height});
+            }
+        }}>
+            <Stack.Screen options={{gestureEnabled: !zoomed}}/>
+            <StatusBar style="light" hidden={!controlsVisible}/>
+            <Link.AppleZoomTarget>
+                <View style={styles.root} testID="image-gallery-stage" collapsable={false}>
+                    <FlatList key={width + "-" + height} ref={pages} data={images} horizontal pagingEnabled
+                        scrollEnabled={!zoomed} showsHorizontalScrollIndicator={false}
+                        contentInsetAdjustmentBehavior="never" directionalLockEnabled
+                        initialScrollIndex={index} initialNumToRender={2} windowSize={3}
+                        keyExtractor={imageKey}
+                        getItemLayout={(_, i) => ({index: i, length: width, offset: width * i})}
+                        onMomentumScrollEnd={({nativeEvent}) => selectPage(Math.round(nativeEvent.contentOffset.x / width))}
+                        renderItem={({item, index: page}) => (
+                            <GalleryPage key={resetZoom} item={item} width={width} height={height} onTap={toggleControls}
+                                label={tr("gallery.position", {index: page + 1, count: images.length})}
+                                onZoom={index === page ? setZoomed : undefined}/>
+                        )}/>
+                </View>
+            </Link.AppleZoomTarget>
+            {images.length > 1 && (
+                <Animated.View pointerEvents={controlsVisible ? "box-none" : "none"} accessibilityElementsHidden={!controlsVisible}
+                               testID="image-gallery-footer" style={[styles.footer, {opacity, paddingLeft: insets.left,
+                                   paddingRight: insets.right, paddingBottom: Math.max(8, insets.bottom)}]}>
+                    <FlatList
+                        data={images}
+                        keyExtractor={imageKey}
+                        initialNumToRender={8}
+                        windowSize={3}
+                        extraData={index}
+                        getItemLayout={(_, i) => ({length: THUMBNAIL_WIDTH, offset: 16 + i * (THUMBNAIL_WIDTH + THUMBNAIL_GAP), index: i})}
                         ref={thumbnailsRef}
                         testID="image-gallery-thumbnails"
                         horizontal
@@ -369,50 +236,72 @@ export default function ImageGallery({images: initialImages, initialIndex, onClo
                         style={styles.thumbnailScroll}
                         onLayout={({nativeEvent}) => setThumbnailViewportWidth(nativeEvent.layout.width)}
                         onContentSizeChange={centerActiveThumbnail}
-                    >
-                        {images.map((uri, thumbnailIndex) => (
-                            <Pressable
-                                key={uri}
-                                testID={`image-gallery-thumbnail-${thumbnailIndex}`}
-                                accessibilityRole="button"
-                                accessibilityLabel={tr("gallery.open", {index: thumbnailIndex + 1})}
-                                accessibilityState={{selected: thumbnailIndex === index}}
-                                onPress={() => selectThumbnail(thumbnailIndex)}
-                                style={[styles.thumbnail, {borderColor: thumbnailIndex === index ? accent : "transparent"}]}
-                            >
-                                <Image source={{uri}} style={styles.thumbnailImage} contentFit="cover" cachePolicy={isLocal ? "memory" : "memory-disk"} accessible={false}/>
-                            </Pressable>
-                        ))}
-                    </ScrollView>
-                    <Text pointerEvents="none" testID="image-gallery-position" style={styles.position} accessibilityLabel={tr("gallery.position", {index: index + 1, count: images.length})}>
+                        renderItem={({item: uri, index: thumbnailIndex}) => (
+                            <GalleryPhoto item={uri} style={styles.thumbnailImage} contentFit="cover"
+                                cachePolicy={isLocal ? "memory" : "memory-disk"} accessible={false}
+                                button={{
+                                    testID: `image-gallery-thumbnail-${thumbnailIndex}`,
+                                    accessibilityLabel: tr("gallery.open", {index: thumbnailIndex + 1}),
+                                    accessibilityState: {selected: thumbnailIndex === index},
+                                    onPress: () => selectThumbnail(thumbnailIndex),
+                                    style: ({pressed}) => [styles.thumbnail, thumbnailIndex === index
+                                        ? {borderColor: accent} : styles.inactive, pressed && styles.pressed],
+                                }}
+                            />
+                        )}
+                    />
+                </Animated.View>
+            )}
+            <Animated.View pointerEvents={controlsVisible ? "box-none" : "none"} accessibilityElementsHidden={!controlsVisible}
+                           style={[styles.controls, {opacity, paddingTop: insets.top + 8,
+                               paddingLeft: insets.left + 16, paddingRight: insets.right + 16}]}>
+                <Pressable accessibilityRole="button" accessibilityLabel={tr("gallery.close")} onPress={() => router.back()} style={({pressed}) => [styles.control, pressed && styles.pressed]}>
+                    <SymbolView name="chevron.down" tintColor="#FFFFFF" style={styles.icon}/>
+                </Pressable>
+                {images.length > 1 && (
+                    <Text pointerEvents="none" testID="image-gallery-position" style={styles.position}
+                          accessibilityLabel={tr("gallery.position", {index: index + 1, count: images.length})}>
                         {index + 1} / {images.length}
                     </Text>
-                </Animated.View>
-                <Animated.View style={[styles.controls, {top: insets.top + 8, left: insets.left + 20, right: insets.right + 16, opacity}]}>
-                    <Pressable accessibilityRole="button" accessibilityLabel={tr("gallery.close")} onPress={() => closeGallery()} style={styles.close}>
-                        <SymbolView name="xmark" tintColor="#FFFFFF" style={styles.icon}/>
-                    </Pressable>
-                </Animated.View>
-            </GestureHandlerRootView>
-        </Modal>
+                )}
+                <Pressable accessibilityRole="button" accessibilityLabel={tr("gallery.save")} disabled={saving}
+                           accessibilityState={{busy: saving}} onPress={savePhoto} style={({pressed}) => [styles.control, pressed && styles.pressed]}>
+                    {saving ? <ActivityIndicator color="#FFFFFF"/> :
+                        <SymbolView name="arrow.down.to.line" tintColor="#FFFFFF" style={styles.icon}/>}
+                </Pressable>
+            </Animated.View>
+        </View>
     );
 }
 
 const styles = StyleSheet.create({
-    root: {flex: 1},
-    stage: {flex: 1, overflow: "hidden"},
-    backdrop: {backgroundColor: "#000000"},
+    root: {flex: 1, backgroundColor: "#000000"},
     image: {width: "100%", height: "100%"},
-    controls: {position: "absolute", flexDirection: "row", alignItems: "center", justifyContent: "space-between"},
-    close: {width: 48, height: 48, borderRadius: 24, backgroundColor: "rgba(40,40,40,0.85)", alignItems: "center", justifyContent: "center"},
+    controls: {
+        position: "absolute", top: 0, left: 0, right: 0, paddingBottom: 20,
+        flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+        backgroundImage: "linear-gradient(180deg, rgba(0,0,0,0.6), transparent)",
+    },
+    control: {
+        width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center",
+        backgroundColor: "rgba(30,30,32,0.78)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.24)",
+    },
+    pressed: {opacity: 0.65, transform: [{scale: 0.94}]},
     icon: {width: 22, height: 22},
     text: {color: "#FFFFFF", fontSize: 16, fontWeight: "600"},
-    footer: {position: "absolute", bottom: 0, paddingTop: 8, gap: 8, backgroundColor: "transparent"},
+    footer: {
+        position: "absolute", bottom: 0, left: 0, right: 0, paddingTop: 24,
+        backgroundImage: "linear-gradient(0deg, rgba(0,0,0,0.75), transparent)",
+    },
     thumbnailScroll: {flexGrow: 0, height: 48},
     thumbnails: {flexGrow: 1, justifyContent: "center", alignItems: "center", gap: THUMBNAIL_GAP, paddingHorizontal: 16},
     thumbnail: {width: THUMBNAIL_WIDTH, height: 48, borderWidth: 2, borderRadius: 8, padding: 2},
     thumbnailImage: {width: "100%", height: "100%", borderRadius: 4},
-    position: {color: "#FFFFFF", fontSize: 14, lineHeight: 20, textAlign: "center"},
+    inactive: {borderColor: "transparent", opacity: 0.74, transform: [{scale: 0.92}]},
+    position: {
+        color: "#FFFFFF", fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"],
+        paddingVertical: 6, paddingHorizontal: 12, borderRadius: 16, overflow: "hidden", backgroundColor: "rgba(30,30,32,0.78)",
+    },
     error: {position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center"},
     retry: {alignItems: "center", gap: 12, padding: 24},
 });

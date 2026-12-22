@@ -3,7 +3,7 @@ import {screenContent} from "@/constants/layout";
 import {ScreenScrollView} from "@/components/ScreenViewport";
 import {useRouter} from "expo-router";
 import {SymbolView} from "expo-symbols";
-import {Alert, Pressable, View, Text, StyleSheet, Switch} from "react-native";
+import {Alert, Linking, Pressable, View, Text, StyleSheet, Switch} from "react-native";
 import {useTheme} from "@/context/theme";
 import {useAuth} from "@/context/auth";
 import {importCloudAvatar} from "@/services/localPhotos";
@@ -11,16 +11,35 @@ import {useSettings} from "@/context/settings";
 import {useTranslation} from "react-i18next";
 import AccentColorPicker from "@/components/AccentColorPicker";
 import SelectMenu from "@/components/SelectMenu";
+import {useCopy} from "@/hooks/useCopy";
+
+const CONTACT_EMAIL = "contact@barisa.me";
 
 export default function SettingsScreen() {
     const {avatarUrl} = useAuth();
-    const {theme, preference, setPreference, themeColors} = useTheme();
-    const {vibrationsEnabled, setVibrationsEnabled, compactCards, setCompactCards, tcgMode, setTCGMode, language, setLanguage, localModeEnabled, setLocalModeEnabled} = useSettings();
+    const {theme, setPreference, themeColors} = useTheme();
+    const {vibrationsEnabled, setVibrationsEnabled, language, setLanguage, localModeEnabled, setLocalModeEnabled} = useSettings();
     const {t} = useTranslation();
     const c = themeColors;
     const router = useRouter();
     const [changingMode, setChangingMode] = useState(false);
     const [openOnboarding, setOpenOnboarding] = useState(false);
+    const {copy, copied} = useCopy();
+
+    function copyEmail() {
+        return copy("contact", CONTACT_EMAIL);
+    }
+
+    async function contactDeveloper() {
+        try {
+            await Linking.openURL(`mailto:${CONTACT_EMAIL}`);
+        } catch {
+            Alert.alert(t("settings.privacySupport.contact"), CONTACT_EMAIL, [
+                {text: t("common.cancel"), style: "cancel"},
+                {text: t("settings.privacySupport.copyEmail"), onPress: copyEmail},
+            ]);
+        }
+    }
 
     useEffect(() => {
         if (!localModeEnabled || !openOnboarding) return;
@@ -42,8 +61,7 @@ export default function SettingsScreen() {
         }
     }
 
-    const isDarkForced = preference === "dark";
-    const isSystem = preference === "system";
+    const isDarkForced = theme === "dark";
 
     return (
         <ScreenScrollView
@@ -81,58 +99,10 @@ export default function SettingsScreen() {
                             false: "rgba(120,120,128,0.32)",
                             true: "#34C759",
                         }}
-                        thumbColor={theme === "dark" ? "#FFFFFF" : "#000000"} //KAKO STAVTITI DA GUM IMA DRUGACIJU BOJU!!! thumbColor={theme === "dark" ? "#000" : "#FFF"}
-                    />
-                </View>
-
-                <View style={styles.row}>
-                    <View style={{flex: 1, marginRight: 12}}>
-                        <Text style={[styles.title, {color: c.text}]}>{t("settings.iosDefault")}</Text>
-                        <Text style={[styles.subtitle, {color: c.secondaryText}]}>
-                            {t("settings.iosDefaultDesc")}
-                        </Text>
-                    </View>
-                    <Switch
-                        value={isSystem}
-                        onValueChange={(value) =>
-                            setPreference(value ? "system" : theme)
-                        }
-                        trackColor={{
-                            false: "rgba(120,120,128,0.32)",
-                            true: c.accent,
-                        }}
                         thumbColor={theme === "dark" ? "#FFFFFF" : "#000000"}
                     />
                 </View>
-                <View style={styles.row}>
-                    <View style={{flex: 1, marginRight: 12}}>
-                        <Text style={[styles.title, {color: c.text}]}>{t("settings.compactCards")}</Text>
-                        <Text style={[styles.subtitle, {color: c.secondaryText}]}>{t("settings.compactCardsDesc")}</Text>
-                    </View>
-                    <Switch
-                        value={compactCards}
-                        onValueChange={setCompactCards}
-                        trackColor={{
-                            false: "rgba(120,120,128,0.32)",
-                            true: "#34C759",
-                        }}
-                    />
-                </View>
-                <View style={styles.row}>
-                    <View style={{flex: 1, marginRight: 12}}>
-                        <Text style={[styles.title, {color: c.text}]}>{t("settings.tcgFoil")}</Text>
-                        <Text style={[styles.subtitle, {color: c.secondaryText}]}>{t("settings.tcgFoilDesc")}</Text>
-                    </View>
-                    <Switch
-                        accessibilityLabel={t("settings.tcgFoil")}
-                        value={tcgMode}
-                        onValueChange={setTCGMode}
-                        trackColor={{
-                            false: "rgba(120,120,128,0.32)",
-                            true: "#34C759",
-                        }}
-                    />
-                </View>
+
                 <View>
                     <Text style={[styles.title, {color: c.text}]}>{t("settings.accentColor")}</Text>
                     <Text style={[styles.subtitle, {color: c.secondaryText}]}>
@@ -140,6 +110,11 @@ export default function SettingsScreen() {
                     </Text>
                 </View>
                 <AccentColorPicker />
+                <Pressable accessibilityRole="button" style={styles.action} onPress={() => router.push("/settings/appearance")}>
+                    <SymbolView name="paintbrush.fill" size={20} tintColor={c.accent}/>
+                    <Text style={[styles.title, {flex: 1, color: c.accent}]}>{t("settings.more")}</Text>
+                    <SymbolView name="chevron.right" size={14} tintColor={c.secondaryText}/>
+                </Pressable>
             </View>
 
             <View
@@ -206,6 +181,42 @@ export default function SettingsScreen() {
                     <SymbolView name="chevron.right" size={14} tintColor={c.accent}/>
                 </Pressable>}
             </View>
+            <View style={[styles.card, {marginTop: 24, backgroundColor: theme === "dark"
+                ? "rgba(44,44,46,0.8)" : "rgba(255,255,255,0.9)"}]}>
+                <Text accessibilityRole="header" style={[styles.sectionTitle, {color: c.secondaryText}]}>
+                    {t("settings.privacySupport.title")}
+                </Text>
+                <Pressable accessibilityRole="link" accessibilityLabel={t("register.privacyLink")}
+                           accessibilityHint={t("settings.privacySupport.privacyDesc")}
+                           style={styles.action} onPress={() => router.push("/settings/privacy")}>
+                    <SymbolView name="hand.raised.fill" size={22} tintColor={c.accent}/>
+                    <View style={{flex: 1}}>
+                        <Text style={[styles.title, {color: c.text}]}>{t("register.privacyLink")}</Text>
+                        <Text style={[styles.subtitle, {color: c.secondaryText}]}>{t("settings.privacySupport.privacyDesc")}</Text>
+                    </View>
+                    <SymbolView name="chevron.right" size={14} tintColor={c.secondaryText}/>
+                </Pressable>
+                <View style={styles.row}>
+                    <Pressable accessibilityRole="link" accessibilityLabel={t("settings.privacySupport.contact")}
+                               accessibilityValue={{text: CONTACT_EMAIL}} style={[styles.action, {flex: 1}]} onPress={contactDeveloper}>
+                        <SymbolView name="envelope.fill" size={22} tintColor={c.accent}/>
+                        <View style={{flex: 1}}>
+                            <Text style={[styles.title, {color: c.text}]}>{t("settings.privacySupport.contact")}</Text>
+                            <Text style={[styles.subtitle, {color: c.accent}]}>{CONTACT_EMAIL}</Text>
+                        </View>
+                    </Pressable>
+                    <Pressable accessibilityRole="button" accessibilityLabel={t("settings.privacySupport.copyEmail")}
+                               onPress={copyEmail} style={{width: 44, height: 44, alignItems: "center", justifyContent: "center"}}>
+                        <SymbolView name={copied === "contact" ? "checkmark" : "doc.on.doc"} size={20} tintColor={c.accent}/>
+                    </Pressable>
+                </View>
+            </View>
+            <Pressable style={[styles.card, styles.action, {marginTop: 16, backgroundColor: c.card}]}
+                       accessibilityRole="button" onPress={() => router.push("/settings/about")}>
+                <SymbolView name="info.circle.fill" size={22} tintColor={c.accent}/>
+                <Text style={[styles.title, {flex: 1, color: c.text}]}>{t("about.title")}</Text>
+                <SymbolView name="chevron.right" size={14} tintColor={c.secondaryText}/>
+            </Pressable>
         </ScreenScrollView>
     );
 }
@@ -231,6 +242,12 @@ const styles = StyleSheet.create({
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
+    },
+    action: {
+        flexDirection: "row",
+        alignItems: "center",
+        minHeight: 44,
+        gap: 12,
     },
     title: {
         fontSize: 17,

@@ -1,30 +1,22 @@
 import type {Game} from "@/common/Game";
-import type {SeriesGame} from "@/common/GameSeries";
 
-function parseStringArray(raw: any): string[] | undefined {
-  if (!raw) return undefined;
-  if (Array.isArray(raw)) return raw as string[];
-  if (typeof raw === 'string') {
-    try {
-      return JSON.parse(raw) as string[];
-    } catch {
-      return undefined;
-    }
+import {seriesItems, webUrl} from "@/utils/catalog";
+
+function readArray(raw: unknown) {
+  if (typeof raw !== "string") return Array.isArray(raw) ? raw : undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
   }
-  return undefined;
 }
 
-function parseSeries(raw: any): SeriesGame[] | undefined {
-  if (!raw) return undefined;
-  if (Array.isArray(raw)) return raw as SeriesGame[];
-  if (typeof raw === 'string') {
-    try {
-      return JSON.parse(raw) as SeriesGame[];
-    } catch {
-      return undefined;
-    }
-  }
-  return undefined;
+// Samo za provjeru starog potpisa zrcala.
+const originalSeries = new WeakMap<Game, NonNullable<Game["series"]>>();
+
+export function previousMirrorSeries(game: Game) {
+  return originalSeries.get(game);
 }
 
 export function supabaseRowToGame(row: any): Game {
@@ -33,8 +25,9 @@ export function supabaseRowToGame(row: any): Game {
     status = 'playing';
   }
 
-  return {
-    title: row.title ?? '',
+  const series = readArray(row.series_games);
+  const game: Game = {
+    title: typeof row.title === 'string' ? row.title : '',
     game_id: row.game_api_id ?? '',
     db_id: row.id,
     created_at: row.created_at ?? undefined,
@@ -48,21 +41,31 @@ export function supabaseRowToGame(row: any): Game {
     releaseDate: row.release_date ?? '',
     webPage: row.website_url ?? '',
     about: row.description ?? '',
-    series: parseSeries(row.series_games),
+    series: seriesItems(series),
     notes: row.notes ?? undefined,
     publisher: row.publisher ?? undefined,
     image_url: row.image_url ?? undefined,
     background_image: row.background_image ?? undefined,
-    screenshot_urls: parseStringArray(row.screenshot_urls),
+    screenshot_urls: readArray(row.screenshot_urls)?.filter(webUrl),
     play_time: row.play_time ?? undefined,
-    start_date: row.start_date?.trim() || undefined,
-    end_date: row.end_date?.trim() || undefined,
+    start_date: typeof row.start_date === 'string' ? row.start_date.trim() || undefined : undefined,
+    end_date: typeof row.end_date === 'string' ? row.end_date.trim() || undefined : undefined,
     progress_value: row.progress_value ?? undefined,
     progress_total: row.progress_total ?? undefined,
     progress_unit: row.progress_unit ?? undefined,
     progress_source: row.progress_source ?? undefined,
     progress_mode: row.progress_mode ?? undefined,
   };
+  if (series?.length && series.every(item => item != null)) {
+    for (const [index, item] of series.entries()) {
+      const current = game.series?.[index];
+      if (!current || item.id !== current.id || item.released !== current.released || item.name !== current.name) {
+        originalSeries.set(game, series);
+        break;
+      }
+    }
+  }
+  return game;
 }
 
 const GAME_TO_DB: Record<string, string> = {

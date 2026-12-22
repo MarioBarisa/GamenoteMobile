@@ -14,6 +14,7 @@ type PasswordResult = {success: boolean; error?: string};
 function useAuthState() {
   const {activeSource, localSettingsLoaded} = useSettings();
   const cloudActive = localSettingsLoaded && activeSource === "cloud";
+  const [authFailed, setAuthFailed] = useState(false);
   const [source, setSource] = useState(activeSource);
   const [knownCloudUserId, setKnownCloudUserId] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot>({phase: "starting", session: null, user: null});
@@ -27,6 +28,8 @@ function useAuthState() {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [recoveredSession, setRecoveredSession] = useState<Session | null>(null);
   const signingIn = useRef(false);
+  const deleting = useRef(false);
+  const closedSessionId = useRef<string | undefined>(undefined);
   const [profileSession, setProfileSession] = useState<Session | null>(null);
 
   const publish = useCallback((next: Snapshot) => {
@@ -38,6 +41,10 @@ function useAuthState() {
 
   const checkSession = useCallback((session: Session | null) => {
     if (!isCloudSourceAvailable()) return;
+    if (session && closedSessionId.current && sessionClaims(session).session_id === closedSessionId.current) {
+      if (current.current.session && !sameSession(current.current.session, session)) return;
+      session = null;
+    }
     clearTimeout(timer.current);
     const check = ++revision.current;
     if (!session) {
@@ -98,11 +105,12 @@ function useAuthState() {
     const {data: {subscription}} = supabase.auth.onAuthStateChange((_event, session) => {
       checkSession(session);
     });
-    initializing.then(() => {
+    initializing.then(result => {
+      if (result?.error) throw result.error;
       if (active && isCloudSourceAvailable()) return supabase.auth.startAutoRefresh();
-    }).catch(() => {});
+    }).catch(() => { if (active && isCloudSourceAvailable()) setAuthFailed(true); });
     const watchdog = setTimeout(() => {
-      if (current.current.phase === "starting" && !current.current.session) checkSession(null);
+      if (current.current.phase === "starting" && !current.current.session) setAuthFailed(true);
     }, 10000);
     const appState = AppState.addEventListener("change", state => {
       if (state === "active" && current.current.session) checkSession(current.current.session);
@@ -153,6 +161,27 @@ function useAuthState() {
     if (error) throw error;
   };
 
+  const deleteAccount = async () => {
+    if (!session || !isCloudSourceAvailable() || deleting.current || current.current.phase !== "ready"
+        || !sameSession(session, current.current.session)) return {outcome: "failed" as const};
+    deleting.current = true;
+    try {
+      const outcome = await supabaseAuth.deleteAccount(session);
+      if (outcome === "failed") return {outcome};
+
+      closedSessionId.current = sessionClaims(session).session_id;
+      if (sameSession(session, current.current.session)) checkSession(null);
+      try {
+        await supabaseAuth.clearAccountSession(session);
+        return {outcome};
+      } catch {
+        return {outcome, retrySignOut: () => supabaseAuth.clearAccountSession(session)};
+      }
+    } finally {
+      deleting.current = false;
+    }
+  };
+
   const updatePassword = async (
     password: string, currentPassword: string, cancelled: () => boolean = () => false,
   ): Promise<PasswordResult> => {
@@ -178,6 +207,7 @@ function useAuthState() {
     setProfileSession(null);
   }, []);
 
+  if (authFailed && cloudActive) throw new Error("authUnavailable");
   return {
     loggedIn: Boolean(session),
     user,
@@ -198,10 +228,9 @@ function useAuthState() {
     signIn,
     signUp: supabaseAuth.signUp,
     signOut: supabaseAuth.signOut,
-    resetPassword: supabaseAuth.resetPassword,
     updateUsername: supabaseAuth.updateUsername,
     updateAvatar: supabaseAuth.updateAvatar,
-    deleteAccount: supabaseAuth.deleteAccount,
+    deleteAccount,
   };
 }
 

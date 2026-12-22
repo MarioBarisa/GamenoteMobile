@@ -22,7 +22,7 @@ export function normalizeLegacyStatus(game: Pick<LocalGame, "status" | "legacy_s
     delete game.status;
 }
 
-export function validateLocalDocument(doc: LocalDocument) {
+export function validateLocalDocument(doc: LocalDocument, previous?: LocalDocument) {
     check(doc?.schemaVersion === 1 && typeof doc.profile?.name === "string" && typeof doc.profile.profileUrl === "string");
     check(Array.isArray(doc.games) && Array.isArray(doc.groups) && Array.isArray(doc.game_groups));
     check(Array.isArray(doc.platforms) && doc.platforms.every(name => typeof name === "string"));
@@ -45,9 +45,11 @@ export function validateLocalDocument(doc: LocalDocument) {
         labels.add(label.toLowerCase());
     }
 
+    const unchanged = previous && previous.trackers === doc.trackers ? new Set(previous.games) : null;
     const games = new Set<string>();
     for (const game of doc.games) {
         checkId(games, game.db_id);
+        if (unchanged?.has(game)) continue;
         check(typeof game.title === "string" && (typeof game.game_id === "string" || Number.isFinite(game.game_id)));
         check(game.status == null || GAME_STATUSES.includes(game.status));
         for (const field of [game.legacy_status, game.platform, game.genre, game.notes, game.publisher, game.about, game.webPage,

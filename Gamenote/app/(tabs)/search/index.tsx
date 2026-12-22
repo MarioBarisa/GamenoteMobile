@@ -7,13 +7,14 @@ import {screenContent} from "@/constants/layout";
 import {IgdbCredentialsMissing, searchIgdbGames} from "@/services/igdbApi";
 import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {useFocusEffect} from "expo-router/react-navigation";
-import {Image} from "expo-image";
-import {StyleSheet, TouchableOpacity, Alert, View, Text, Pressable, Linking} from "react-native";
+import type {CatalogResult} from "@/components/CatalogPreview";
+import {CatalogGameCard} from "@/components/CatalogGameCard";
+import {TouchableOpacity, Alert, View, Text, Pressable, Linking} from "react-native";
 import { Stack, useLocalSearchParams, useIsFocused, useRouter } from "expo-router";
 import { useTheme } from "@/context/theme";
 import { useSettings } from "@/context/settings";
 import GameLibraryList from "@/components/GameLibraryList";
-import * as Haptics from 'expo-haptics';
+import {useImpact} from "@/hooks/useImpact";
 import {useUserGames} from "@/hooks/useUserGames";
 import {useAuth} from "@/context/auth";
 import { SymbolView } from "expo-symbols";
@@ -89,9 +90,10 @@ export default function SearchIndex() {
   const catalogKey = search.trim() && !showMyGamesOnly && !missingCredentials ? `${history.scope}:${search}` : null;
   const visibleCatalog = catalog?.key === catalogKey ? catalog : null;
   const settled = !!visibleCatalog;
-  function remember() {
-    if (visibleCatalog?.results.length) history.save(JSON.stringify(recentQueries(historyItems, search)));
-  }
+  const saveHistory = history.save;
+  const remember = useCallback(() => {
+    if (visibleCatalog?.results.length) saveHistory(JSON.stringify(recentQueries(historyItems, search)));
+  }, [visibleCatalog, saveHistory, historyItems, search]);
   const visibleRawgResults = visibleCatalog?.results ?? [];
   const visibleIsSearching = catalogKey !== null && visibleCatalog === null;
 
@@ -99,6 +101,10 @@ export default function SearchIndex() {
     if (!focused || !catalogKey || settled) return;
 
     const controller = new AbortController();
+    const timeout = setTimeout(() => {
+      controller.abort();
+      setCatalog({key: catalogKey, results: [], failed: "ui.network"});
+    }, 15000);
     const timer = setTimeout(async () => {
       try {
         const data = local ? await searchIgdbGames(search, controller.signal) : await searchGames(search, 1, controller.signal);
@@ -108,19 +114,22 @@ export default function SearchIndex() {
         const failed = failure instanceof IgdbCredentialsMissing || /igdbCredentials|igdbToken/.test(message) ? "ui.credentials" :
           /network|fetch|timeout/i.test(message) ? "ui.network" : "ui.service";
         if (!controller.signal.aborted) setCatalog({key: catalogKey, results: [], failed});
+      } finally {
+        clearTimeout(timeout);
       }
     }, 400);
 
-    return () => { controller.abort(); clearTimeout(timer); };
+    return () => { controller.abort(); clearTimeout(timer); clearTimeout(timeout); };
   }, [focused, catalogKey, search, local, settled]);
 
   useEffect(() => {
     if (catalogKey && submitted.current === catalogKey && visibleCatalog?.results.length) {
       submitted.current = "";
-      history.save(JSON.stringify(recentQueries(historyItems, search)));
+      remember();
     }
-  }, [catalogKey, visibleCatalog, history, historyItems, search]);
+  }, [catalogKey, visibleCatalog, remember]);
 
+  const impact = useImpact();
   const {t: tr} = useTranslation();
 
     function searchBarText(vrsta: boolean){
@@ -131,9 +140,18 @@ export default function SearchIndex() {
         }
     }
 
-  const {theme, themeColors: t} = useTheme();
+  const [listWidth, setListWidth] = useState(390);
+  const contentWidth = Math.max(0, Math.min(800, listWidth) - 32);
+  const columns = Math.max(1, Math.min(4, Math.floor((contentWidth + 12) / 152)));
+  const cardWidth = (contentWidth - (columns - 1) * 12) / columns;
+  const {themeColors: t} = useTheme();
   const {compactCards} = useSettings();
   const libraryIds = useMemo(() => showMyGamesOnly ? null : catalogIndex(games, local), [games, local, showMyGamesOnly]);
+  const renderCatalogCard = useCallback(({item}: {item: CatalogResult}) => (
+    <View style={{width: cardWidth, marginBottom: 12}}>
+      <CatalogGameCard item={item} owned={libraryIds?.has(String(item.id)) ?? false} local={local} onOpen={remember}/>
+    </View>
+  ), [cardWidth, libraryIds, local, remember]);
 
   return (
     <>
@@ -143,14 +161,14 @@ export default function SearchIndex() {
           headerRight: () => (
                 <TouchableOpacity
               accessibilityLabel={tr("search.filterA11y") + ", " + searchBarText(showMyGamesOnly)} accessibilityRole="button" accessibilityState={{selected: showMyGamesOnly}}
-              onPress={async () => { await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+              onPress={() => { impact("light");
                   if (!loggedIn && !local) {
                     Alert.alert(tr('search.loginRequired'));
                     return;
                   }
                   setUserGamenotesOnly(prev => !prev)
               }}
-              onLongPress={async () => { await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
+              onLongPress={() => { impact("medium");
                   Alert.alert(tr("search.filterTitle"), tr("search.filterMessage"))
               }}
               style={{minWidth: 44, minHeight: 44, justifyContent: "center", alignItems: "center"}}>
@@ -178,7 +196,16 @@ export default function SearchIndex() {
       />
       {showMyGamesOnly ? (
         <GameLibraryList tab="search" compact={compactCards} games={filteredGames} onDelete={onDelete} showSkeleton={isLoading && !games.length}
-            empty={<Pressable style={{alignItems: "center", padding: 18}} accessibilityRole="button" onPress={() => {
+            empty={!error && !!search.trim() && (loggedIn || local) ? (
+              <View style={{alignItems: "center", padding: 18, gap: 8}}>
+                <Text style={{color: t.secondaryText, textAlign: "center"}}>{tr("ui.noSearch")}</Text>
+                <Pressable accessibilityRole="button" onPress={() => setUserGamenotesOnly(false)}
+                           style={{flexDirection: "row", alignItems: "center", gap: 10, padding: 12, minHeight: 44}}>
+                  <SymbolView name="bookmark.fill" size={18} tintColor={t.accent}/>
+                  <Text style={{color: t.accent, flexShrink: 1, fontWeight: "600"}}>{tr("search.hint")}</Text>
+                </Pressable>
+              </View>
+            ) : <Pressable style={{alignItems: "center", padding: 18}} accessibilityRole="button" onPress={() => {
               if (error) void refresh();
               else if (search) { bar.current?.clearText(); setSearch(""); }
               else if (local) router.push("/(modals)/addGameModal");
@@ -192,7 +219,12 @@ export default function SearchIndex() {
         <ScreenFlatList
           backgroundColor={t.background}
           contentContainerStyle={[screenContent.detail, {padding: 16}]}
-          key="catalog"
+          key={"catalog-" + columns}
+          onLayout={event => setListWidth(event.nativeEvent.layout.width)}
+          numColumns={columns}
+          columnWrapperStyle={columns > 1 ? {gap: 12} : undefined}
+          initialNumToRender={4}
+          windowSize={5}
           data={missingCredentials ? [] : visibleRawgResults}
           keyExtractor={rawg => String(rawg.id)}
           ListHeaderComponent={missingCredentials ? (
@@ -251,7 +283,9 @@ export default function SearchIndex() {
                 onPress={() => setCatalog(null)}><Text style={{color: t.accent}}>{tr("ui.retry")}</Text></Pressable>}
               {visibleRawgResults.length > 0 && (
                 <Pressable
-                  onPress={() => Linking.openURL(local ? "https://www.igdb.com" : "https://rawg.io")}
+                  accessibilityRole="link"
+                  onPress={() => Linking.openURL("https://www.igdb.com").catch(() =>
+                    Alert.alert(tr("settings.privacySupport.openError")))}
                   style={{marginBottom: 8, alignSelf: 'flex-start'}}
                 >
                   <Text style={{
@@ -267,95 +301,7 @@ export default function SearchIndex() {
               )}
             </>
           )}
-          renderItem={({item: rawg}) => {
-            const inLibrary = libraryIds?.get(String(rawg.id));
-            const score = local ? rawg.igdb_rating : rawg.metacritic;
-            return (
-              <Pressable
-                onPress={() => {
-                  remember();
-                  router.push({
-                    pathname: '/search/rawg-details',
-                    params: {game: JSON.stringify(rawg)},
-                  });
-                }}
-                style={({pressed}) => [{opacity: pressed ? 0.8 : 1}]}
-              >
-                <View style={[{
-                  flexDirection: 'row',
-                  borderRadius: 10,
-                  overflow: 'hidden',
-                  marginBottom: 12,
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA',
-                  backgroundColor: t.card,
-                  shadowColor: '#000',
-                  shadowOpacity: 0.08,
-                  shadowRadius: 8,
-                  shadowOffset: {width: 0, height: 3},
-                  elevation: 2,
-                }]}>
-                  {rawg.background_image ? (
-                    <Image
-                      source={{uri: rawg.background_image}}
-                      style={{width: 100, minHeight: 100 * 9 / 16, alignSelf: 'stretch'}}
-                      contentFit="cover"
-                      cachePolicy={local ? "memory" : "memory-disk"}
-                      transition={{duration: 200, effect: "cross-dissolve"}}
-                    />
-                  ) : (
-                    <View style={{
-                      width: 100,
-                      minHeight: 100 * 9 / 16,
-                      alignSelf: 'stretch',
-                      backgroundColor: t.background,
-                      justifyContent: 'center',
-                      alignItems: 'center',
-                    }}>
-                      <Text style={{color: t.secondaryText, fontSize: 11}}>{tr('common.noImage')}</Text>
-                    </View>
-                  )}
-                  <View style={{flex: 1, padding: 10, justifyContent: 'center'}}>
-                    <Text style={{color: t.text, fontSize: 16, fontWeight: '700'}} numberOfLines={2}>
-                      {rawg.name}
-                    </Text>
-                    {inLibrary ? (
-                      <View style={{flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2}}>
-                        <SymbolView name="checkmark.circle.fill" style={{width: 14, height: 14}} tintColor="#4cd964"/>
-                        <Text style={{color: '#4cd964', fontSize: 12, fontWeight: '600'}}>
-                          {[tr('search.inLibrary'), ...new Set(inLibrary.map(g => g.platform).filter(Boolean))].join(' · ')}
-                        </Text>
-                      </View>
-                    ) : null}
-                    <View style={{flexDirection: 'row', gap: 8, marginTop: 4}}>
-                      {rawg.released ? (
-                        <Text style={{color: t.secondaryText, fontSize: 12}}>
-                          {rawg.released.split('-')[0]}
-                        </Text>
-                      ) : null}
-                      {score != null ? (
-                        <View style={{
-                          backgroundColor: (() => {
-                            if (score >= 90) return '#00CE7A';
-                            if (score >= 75) return '#66CC33';
-                            if (score >= 50) return '#FFCC33';
-                            return '#FF0000';
-                          })(),
-                          paddingHorizontal: 6,
-                          paddingVertical: 1,
-                          borderRadius: 4,
-                        }}>
-                          <Text style={{color: '#fff', fontSize: 11, fontWeight: '700'}}>
-                            {local ? `${tr("screens.localMode.igdb")} ${score}` : score}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-                  </View>
-                </View>
-              </Pressable>
-            );
-          }}
+          renderItem={renderCatalogCard}
         />
       )}
     </>

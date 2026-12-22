@@ -1,3 +1,5 @@
+import type {File} from "expo-file-system";
+import {usePhotoPicker} from "@/hooks/usePhotoPicker";
 import {useFormSave} from "@/hooks/useFormSave";
 import {clearLibraryPreferences} from "@/hooks/useLibraryPreference";
 import {useTheme} from "@/context/theme";
@@ -10,14 +12,18 @@ import {useEffect, useRef, useState} from "react";
 import {useTranslation} from "react-i18next";
 import {useAuth} from "@/context/auth";
 import PasswordInput from "@/components/PasswordInput";
-import {ModalText} from "@/components/AccountModal";
+import {useLocalMode} from "@/context/localMode";
+import {clearCloudRecap} from "@/services/recap/notice";
+import {AccountModal, ModalButton, ModalInput, ModalText} from "@/components/AccountModal";
 import {ACCOUNT_SECURED_COLOR} from "@/constants/theme";
+
+type Cleanup = () => Promise<void>;
 
 export default function ManageAccountModal() {
     const {t: tr} = useTranslation();
     const {theme, themeColors: t} = useTheme();
     const router = useRouter();
-    const {user, username, avatarUrl, updateUsername, updatePassword, updateAvatar, deleteAccount, totpFactors} = useAuth();
+    const {user, session, username, avatarUrl, updateUsername, updatePassword, updateAvatar, deleteAccount, totpFactors} = useAuth();
 
     const [draftName, setNewUsername] = useState<string>();
     const newUsername = draftName ?? username;
@@ -25,11 +31,34 @@ export default function ManageAccountModal() {
     const [currentPassword, setCurrentPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
     const [avatarInputUrl, setAvatarInputUrl] = useState('');
-    const [isDeleting, setIsDeleting] = useState(false);
+    const pickPhoto = usePhotoPicker();
+    const [picking, setPicking] = useState(false);
+    const [selectedPhoto, setSelectedPhoto] = useState<{owner: string; file: File}>();
+    const photo = selectedPhoto?.owner === user?.id ? selectedPhoto?.file : undefined;
+    const [failedAvatar, setFailedAvatar] = useState<string>();
+    const {pauseMirrorForDeletion} = useLocalMode();
+    const [deleteFor, setDeleteFor] = useState<string>();
+    const [confirmation, setConfirmation] = useState("");
     const [nameError, setNameError] = useState(false);
     const [passwordError, setPasswordError] = useState("");
-    const guard = useFormSave(newUsername !== username || !!(avatarInputUrl || newPassword || currentPassword || confirmPassword), isDeleting);
-    const isSaving = guard.saving;
+    const guard = useFormSave(newUsername !== username || !!(photo || avatarInputUrl || newPassword || currentPassword || confirmPassword), picking);
+    const isSaving = guard.saving || picking;
+
+    async function chooseAvatar() {
+        if (!user || isSaving) return;
+        setPicking(true);
+        try {
+            const [file] = await pickPhoto("avatar");
+            if (!file) return;
+            setAvatarInputUrl("");
+            setSelectedPhoto({owner: user.id, file});
+        } catch {
+            Alert.alert(tr("screens.localMode.screenshotError"));
+        } finally {
+            setPicking(false);
+        }
+    }
+
     const passwordAttempt = useRef(0);
     const activeTotp = totpFactors.length > 0;
 
@@ -90,9 +119,12 @@ export default function ManageAccountModal() {
                     return;
                 }
             }
-            if (avatarInputUrl.trim()) {
-                const result = await updateAvatar(avatarInputUrl.trim());
+            if (photo || avatarInputUrl.trim()) {
+                if (!session) return showSaveError();
+                const result = await updateAvatar(photo ?? avatarInputUrl.trim(), session);
+                if (passwordAttempt.current !== attempt) return;
                 if (!result.success) return showSaveError();
+                setSelectedPhoto(undefined);
                 setAvatarInputUrl("");
                 partial = true;
             }
@@ -114,34 +146,76 @@ export default function ManageAccountModal() {
         }
     };
 
-    const handleDeleteAccount = () => {
-        Alert.alert(
-            tr('profile.manageAccountDeleteConfirmTitle'),
-            tr('profile.manageAccountDeleteConfirmMsg'),
-            [
-                {text: tr('common.cancel'), style: 'cancel'},
-                {
-                    text: tr('profile.manageAccountDeleteLabel'),
-                    style: 'destructive',
-                    onPress: async () => {
-                        setIsDeleting(true);
-                        const result = await deleteAccount();
-                        setIsDeleting(false);
+    async function finishCleanup(message: string, operations: Cleanup[], retrySignOut?: Cleanup) {
+        const pending: Cleanup[] = [];
+        if (retrySignOut) pending.push(retrySignOut);
+        for (const operation of operations) {
+            try {
+                await operation();
+            } catch {
+                pending.push(operation);
+            }
+        }
+        if (!pending.length) {
+            Alert.alert(message);
+            return;
+        }
+        Alert.alert(message, tr("profile.deleteCleanup"), [
+            {text: tr("ui.done"), style: "cancel"},
+            {text: tr("ui.retry"), onPress: () => finishCleanup(message, pending)},
+        ]);
+    }
 
-                        if (result.success) {
-                            Alert.alert('', tr('profile.manageAccountDeleteSuccess'));
-                            if (user?.id) await clearLibraryPreferences(user.id);
-                            guard.close(false);
-                        } else {
-                            Alert.alert('', result.error || '');
-                        }
-                    }
-                }
-            ]
+    async function handleDeleteAccount() {
+        if (!deleteFor || deleteFor !== user?.id || confirmation !== "DELETE" || !guard.begin()) return;
+        Keyboard.dismiss();
+        setConfirmation("");
+        const resumeMirror = pauseMirrorForDeletion(deleteFor);
+        try {
+            const result = await deleteAccount();
+            if (result.outcome === "failed") {
+                resumeMirror();
+                Alert.alert(tr("profile.deleteFailed"));
+                return;
+            }
+
+            const cleanup: Cleanup[] = [];
+            if (result.outcome === "deleted") {
+                cleanup.push(() => clearLibraryPreferences(deleteFor), () => clearCloudRecap(deleteFor));
+            }
+            const message = result.outcome === "deleted" ? "profile.manageAccountDeleteSuccess"
+                : result.outcome === "expired" ? "ui.session" : "profile.deleteUnknown";
+            await finishCleanup(tr(message), cleanup, result.retrySignOut);
+        } catch {
+            resumeMirror();
+            Alert.alert(tr("profile.deleteUnknown"));
+        } finally {
+            guard.unlock();
+        }
+    }
+
+    if (deleteFor && deleteFor === user?.id) {
+        return (
+            <AccountModal>
+                <Stack.Screen options={{gestureEnabled: !isSaving, headerBackVisible: !isSaving}}/>
+                <Text accessibilityRole="header" style={[styles.sectionTitle, {color: t.destructive}]}>
+                    {tr("profile.manageAccountDeleteLabel")}
+                </Text>
+                <ModalText>{tr("profile.manageAccountDeleteConfirmMsg")}</ModalText>
+                <ModalInput value={confirmation} onChangeText={setConfirmation} editable={!isSaving}
+                            accessibilityLabel={tr("profile.manageAccountDeleteConfirmMsg")} placeholder="DELETE"
+                            autoCapitalize="characters" autoCorrect={false} spellCheck={false} autoComplete="off"/>
+                <ModalButton destructive label={tr("profile.manageAccountDeleteLabel")}
+                             disabled={confirmation !== "DELETE"} busy={isSaving} onPress={handleDeleteAccount}/>
+                <ModalButton secondary label={tr("common.cancel")} disabled={isSaving} onPress={() => {
+                    setDeleteFor(undefined);
+                    setConfirmation("");
+                }}/>
+            </AccountModal>
         );
-    };
+    }
 
-    const currentAvatar = avatarUrl || `https://i.pravatar.cc/300?u=${encodeURIComponent(user?.email || 'default')}`;
+    const currentAvatar = photo?.uri ?? (typeof avatarUrl === "string" ? avatarUrl.trim() : "");
 
     return (
         <ScrollView
@@ -152,20 +226,33 @@ export default function ManageAccountModal() {
             keyboardShouldPersistTaps="handled"
             automaticallyAdjustKeyboardInsets
         >
-            <Stack.Screen options={{gestureEnabled: !isSaving && !isDeleting, headerBackVisible: !isSaving && !isDeleting}}/>
+            <Stack.Screen options={{gestureEnabled: !isSaving, headerBackVisible: !isSaving}}/>
             <View style={[styles.section, {alignItems: 'center'}]}>
-                <Image
-                    source={{uri: currentAvatar}}
-                    style={{
-                        width: 120,
-                        height: 120,
-                        borderRadius: 60,
-                        backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA',
-                    }}
-                    contentFit="cover"
-                    cachePolicy="memory-disk"
-                    transition={{duration: 200, effect: "cross-dissolve"}}
-                />
+                <View style={[styles.avatar, {backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'}]}>
+                    {currentAvatar && currentAvatar !== failedAvatar ? (
+                        <Image
+                            source={{uri: currentAvatar}}
+                            recyclingKey={currentAvatar}
+                            onError={() => setFailedAvatar(currentAvatar)}
+                            style={StyleSheet.absoluteFill}
+                            contentFit="cover"
+                            cachePolicy={photo ? "memory" : "memory-disk"}
+                            transition={{duration: 200, effect: "cross-dissolve"}}
+                        />
+                    ) : (
+                        <SymbolView name="person.fill" size={60} tintColor={t.accent}/>
+                    )}
+                </View>
+                <Pressable accessibilityRole="button" disabled={isSaving} onPress={chooseAvatar}
+                           style={{flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44}}>
+                    {picking ? <ActivityIndicator color={t.accent}/> : <SymbolView name="photo.on.rectangle" size={20} tintColor={t.accent}/>}
+                    <Text style={{color: t.accent, fontWeight: "600"}}>{tr("screens.localMode.chooseAvatar")}</Text>
+                </Pressable>
+                {photo &&
+                    <Pressable accessibilityRole="button" disabled={isSaving} style={{padding: 12}} onPress={() => setSelectedPhoto(undefined)}>
+                        <Text style={{color: t.accent}}>{tr("common.cancel")}</Text>
+                    </Pressable>
+                }
             </View>
 
             <View style={styles.section}>
@@ -181,8 +268,8 @@ export default function ManageAccountModal() {
                         },
                     ]}
                     keyboardType="url"
-                    editable={!isSaving && !isDeleting} value={avatarInputUrl}
-                    onChangeText={setAvatarInputUrl}
+                    editable={!isSaving} value={avatarInputUrl}
+                    onChangeText={value => { setSelectedPhoto(undefined); setAvatarInputUrl(value); }}
                     placeholder={tr('profile.manageAccountAvatarUrlPlaceholder')}
                     placeholderTextColor={t.secondaryText}
                     autoCapitalize="none"
@@ -204,7 +291,7 @@ export default function ManageAccountModal() {
                                 backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA',
                             },
                         ]}
-                        editable={!isSaving && !isDeleting} value={newUsername}
+                        editable={!isSaving} value={newUsername}
                         onChangeText={value => {setNewUsername(value); setNameError(false);}}
                         placeholder={tr('profile.manageAccountUsernamePlaceholder')}
                         placeholderTextColor={t.secondaryText}
@@ -216,7 +303,7 @@ export default function ManageAccountModal() {
             <Pressable
                 accessibilityRole="button"
                 onPress={() => router.push('/(modals)/totpSettingsModal')}
-                disabled={isSaving || isDeleting}
+                disabled={isSaving}
                 style={({pressed}) => [styles.securityButton, {
                     backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA',
                     opacity: pressed ? 0.6 : 1,
@@ -245,7 +332,7 @@ export default function ManageAccountModal() {
                         ]}
                         value={newPassword}
                         onChangeText={setNewPassword}
-                        editable={!isSaving && !isDeleting}
+                        editable={!isSaving}
                         textContentType="newPassword"
                         autoComplete="new-password"
                         placeholder={tr('profile.manageAccountPasswordPlaceholder')}
@@ -261,7 +348,7 @@ export default function ManageAccountModal() {
                         ]}
                         value={confirmPassword}
                         onChangeText={setConfirmPassword}
-                        editable={!isSaving && !isDeleting}
+                        editable={!isSaving}
                         textContentType="newPassword"
                         autoComplete="new-password"
                         placeholder={tr('profile.manageAccountPasswordConfirmLabel')}
@@ -278,7 +365,7 @@ export default function ManageAccountModal() {
                             ]}
                             value={currentPassword}
                             onChangeText={setCurrentPassword}
-                            editable={!isSaving && !isDeleting}
+                            editable={!isSaving}
                             textContentType="password"
                             autoComplete="password"
                             placeholder={tr("mfa.currentPassword")}
@@ -305,7 +392,7 @@ export default function ManageAccountModal() {
                     opacity: pressed ? 0.6 : 1,
                 }]}
                 onPress={handleSave}
-                disabled={isSaving || isDeleting}
+                disabled={isSaving}
             >
                 {isSaving ? <ActivityIndicator color="#fff"/> :
                     <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('common.saveChanges')}</Text>}
@@ -326,8 +413,12 @@ export default function ManageAccountModal() {
                         gap: 8,
                         opacity: pressed ? 0.6 : 1,
                     }]}
-                    onPress={handleDeleteAccount}
-                    disabled={isDeleting || isSaving}
+                    onPress={() => {
+                        Keyboard.dismiss();
+                        setConfirmation("");
+                        setDeleteFor(user?.id);
+                    }}
+                    disabled={isSaving || !user?.id}
                 >
                     <SymbolView
                         name={"trash.fill"}
@@ -335,14 +426,14 @@ export default function ManageAccountModal() {
                         tintColor={"#ffffff"}
                     />
                     <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>
-                        {isDeleting ? '...' : tr('profile.manageAccountDeleteLabel')}
+                        {tr('profile.manageAccountDeleteLabel')}
                     </Text>
                 </Pressable>
             </View>
 
             <Pressable
                 onPress={() => router.back()}
-                disabled={isSaving || isDeleting}
+                disabled={isSaving}
                 accessibilityLabel={tr("common.cancel")}
                 style={[styles.cancelButton, {backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'}]}
             >
@@ -353,6 +444,14 @@ export default function ManageAccountModal() {
 }
 
 const styles = StyleSheet.create({
+    avatar: {
+        width: 120,
+        height: 120,
+        borderRadius: 60,
+        overflow: "hidden",
+        alignItems: "center",
+        justifyContent: "center",
+    },
     section: {
         marginHorizontal: 16,
         marginTop: 10,

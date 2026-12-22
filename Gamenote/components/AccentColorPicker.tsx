@@ -1,6 +1,6 @@
 import {Pressable, StyleSheet, View} from "react-native";
 import {SymbolView} from "expo-symbols";
-import * as Haptics from "expo-haptics";
+import {useImpact} from "@/hooks/useImpact";
 import {useTranslation} from "react-i18next";
 import {useTheme} from "@/context/theme";
 import {ACCENT_PRESETS, colors, normalizeHexColor} from "@/constants/theme";
@@ -8,6 +8,7 @@ import {ColorPicker, Host} from "@expo/ui/swift-ui";
 import {contentShape, labelsHidden, shapes} from "@expo/ui/swift-ui/modifiers";
 
 export default function AccentColorPicker() {
+    const impact = useImpact();
   const {theme, accentChoice, setAccentChoice, themeColors} = useTheme();
   const {t: tr} = useTranslation();
   const c = themeColors;
@@ -17,7 +18,7 @@ export default function AccentColorPicker() {
 
   // Odaberi boju naglaska
   const pick = (value: string | null) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    impact("light");
     setAccentChoice(value);
   };
 
@@ -25,7 +26,7 @@ export default function AccentColorPicker() {
   const pickNative = (value: string) => {
     const clean = normalizeHexColor(value);
     if (clean === null || clean === accentChoice) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    impact("light");
     setAccentChoice(clean);
   };
 

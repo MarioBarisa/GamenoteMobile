@@ -1,15 +1,17 @@
+import {catalogScoreColor, seriesDestination} from "@/utils/catalog";
+import {useSettings} from "@/context/settings";
 import GameShareButton from "@/components/GameShareButton";
 import {useCopy} from "@/hooks/useCopy";
-import {useLocalScreenshots} from "@/hooks/useLocalScreenshots";
+import {useLocalScreenshots, type GalleryItem} from "@/hooks/useLocalScreenshots";
 import {screenContent} from "@/constants/layout";
 import {ScreenScrollView, ScreenViewport} from "@/components/ScreenViewport";
 import ScreenshotCarousel from "@/components/ScreenshotCarousel";
 import {useGamePresentation} from "@/context/localMode";
 import {useLocalSearchParams, Stack, useRouter, useSegments} from "expo-router";
 import {useState} from "react";
-import {Image} from "expo-image";
+import GameSeries from "@/components/GameSeries";
+import GameMetadata from "@/components/GameMetadata";
 import {ActionSheetIOS, StyleSheet, Text, View, Pressable} from "react-native";
-import ImageGallery from "@/components/ImageGallery";
 import {Game} from "@/common/Game";
 import {SeriesGame} from "@/common/GameSeries";
 import {useTheme} from "@/context/theme";
@@ -20,44 +22,7 @@ import {useTranslation} from "react-i18next";
 import {useUserGames} from "@/hooks/useUserGames";
 import {useGroups} from "@/context/GroupsContext";
 
-function getPrequelAndSequel(series: SeriesGame[], currentReleaseDate: string): { prequel?: SeriesGame; sequel?: SeriesGame } {
-  const sorted = [...series].sort((a, b) => {
-    if (!a.released) return 1;
-    if (!b.released) return -1; // NE SVE IGRE SAMO IGRU PRIJE I IGRU POSLJE
-    return new Date(a.released).getTime() - new Date(b.released).getTime();
-  });
-
-  const currentIndex = sorted.findIndex(s => s.released === currentReleaseDate);
-
-  if (currentIndex === -1) {
-    if (!currentReleaseDate) return {};
-    const currentDate = new Date(currentReleaseDate).getTime();
-    let closestBefore: SeriesGame | undefined;
-    let closestAfter: SeriesGame | undefined;
-    let minBeforeDiff = Infinity;
-    let minAfterDiff = Infinity;
-
-    for (const s of sorted) {
-      if (!s.released) continue;
-      const diff = new Date(s.released).getTime() - currentDate;
-      if (diff < 0 && Math.abs(diff) < minBeforeDiff) {
-        minBeforeDiff = Math.abs(diff);
-        closestBefore = s;
-      } else if (diff > 0 && diff < minAfterDiff) {
-        minAfterDiff = diff;
-        closestAfter = s;
-      }
-    }
-    return { prequel: closestBefore, sequel: closestAfter };
-  }
-
-  return {
-    prequel: currentIndex > 0 ? sorted[currentIndex - 1] : undefined,
-    sequel: currentIndex < sorted.length - 1 ? sorted[currentIndex + 1] : undefined,
-  };
-}
-
-function GameNotes({notes, edit}: {notes: string; edit: () => void}) {
+function GameNotes({notes, edit}: {notes: string; edit?: () => void}) {
     const {t} = useTranslation();
     const {themeColors: colors} = useTheme();
     const {copy} = useCopy();
@@ -81,15 +46,15 @@ export default function GameDetailsScreen() {
     const {theme, themeColors: t} = useTheme();
     const [contentWidth, setContentWidth] = useState(0);
     const isLargeScreen = contentWidth >= 400;
-    const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
-    const [showDetails, setShowDetails] = useState<boolean>(false);
+    const {display} = useSettings();
+    const [showDetails, setShowDetails] = useState(!display.collapseDetails);
     const {game: gameParam} = useLocalSearchParams<{ game: string }>()
     const {games: userGames} = useUserGames();
-    const {isLocal, imageUrl, platformStyle, trackers} = useGamePresentation();
+    const {isLocal, canEditLibrary, imageUrl, platformStyle, trackers} = useGamePresentation();
     const {getGroupsForGame} = useGroups();
     const router = useRouter();
     const segments = useSegments();
-    const tab = segments[1] as 'home' | 'favorites' | 'search';
+    const tab = segments[1] as 'home' | 'favorites' | 'search' | 'groups';
 
     const parsed: Game | null = (() => {
         try {
@@ -99,7 +64,7 @@ export default function GameDetailsScreen() {
         }
     })();
     const game = parsed?.db_id ? userGames.find(entry => entry.db_id === parsed.db_id)
-        : !isLocal ? parsed : undefined;
+        : !isLocal && parsed?.game_id ? userGames.find(entry => !entry.db_id && entry.game_id === parsed.game_id) : undefined;
     const {copy, copied} = useCopy();
     const {photos, failed} = useLocalScreenshots(isLocal ? game ?? undefined : undefined);
     if (!game) {
@@ -110,35 +75,37 @@ export default function GameDetailsScreen() {
         )
     }
 
-    const edit = (target?: string) => router.push({pathname: "/(modals)/modalEdit", params: {game: JSON.stringify(game), target}});
+    const canEdit = canEditLibrary && !!game.db_id;
+    function editAction(target?: string) {
+        if (!canEdit) return undefined;
+        return () => router.push({pathname: "/(modals)/modalEdit", params: {game: JSON.stringify(game), target}});
+    }
     const navigateToReferencedGame = (seriesItem: SeriesGame) => {
-      const id = isLocal && String(game.game_id).startsWith("igdb-") ? `igdb-${seriesItem.id}` : String(seriesItem.id);
-      const records = userGames.filter(g => String(g.game_id) === id && !!g.db_id);
+      const {id, records} = seriesDestination(userGames, seriesItem.id, isLocal);
       if (records.length > 1) {
           ActionSheetIOS.showActionSheetWithOptions({options: [...records.map(g => g.platform || g.title), tr("common.cancel")],
               cancelButtonIndex: records.length}, index => {
-              if (records[index]) router.push({pathname: `/(tabs)/${tab}/details`, params: {game: JSON.stringify(records[index])}});
+              if (records[index]) router.push({pathname: segments[0] === "game" ? "/game" : `/(tabs)/${tab}/details`, params: {game: JSON.stringify(records[index])}});
           });
           return;
       }
       const matched = records[0];
       if (matched) {
         router.push({
-          pathname: `/(tabs)/${tab}/details`,
+          pathname: segments[0] === "game" ? "/game" : `/(tabs)/${tab}/details`,
           params: {game: JSON.stringify(matched)},
         });
       } else {
         router.push({
-          pathname: '/(tabs)/search/rawg-details',
+          pathname: segments[0] === "game" ? "/catalog" : "/(tabs)/search/rawg-details",
           params: {game: JSON.stringify({id, name: seriesItem.name, background_image: seriesItem.background_image})},
         });
       }
     };
 
-    const {prequel, sequel} = getPrequelAndSequel(game?.series ?? [], game?.releaseDate ?? '');
 
-    const galleryImages = [...new Set((game.screenshot_urls ?? []).flatMap(url => imageUrl(url) || []))];
-    for (const photo of photos) galleryImages.push(photo.uri);
+    const galleryImages: GalleryItem[] = [...new Set((game.screenshot_urls ?? []).flatMap(url => imageUrl(url) || []))];
+    for (const photo of photos) galleryImages.push(photo);
     const platform = platformStyle(game.platform);
     const tracker = trackers?.find(item => item.key === game.progress_mode);
     const prColor = tracker?.color ?? progressColor(game.progress_value, game.progress_total);
@@ -150,36 +117,22 @@ export default function GameDetailsScreen() {
     const hasProgressValue = typeof game.progress_value === 'number' && (game.progress_value > 0 || mode?.key.startsWith("local_"));
     const label = hasProgressValue ? progressLabel(game.progress_mode, game.progress_value, game.progress_total) : null;
 
-    const metacriticColor = (() => {
-        let meta;
-        if (game?.metacriticScore === undefined) {
-            meta = 0;
-        } else {
-            meta = game.metacriticScore;
-        }
-        const clamped = Math.max(0, Math.min(meta, 100))
-        if (clamped >= 90) return '#00CE7A'
-        if (clamped >= 75) return '#66CC33'
-        if (clamped >= 50) return '#FFCC33'
-        return '#FF0000'
-    })()
-
     return (
         <>
             <Stack.Screen
                 options={{
                     title: game.title,
                     headerBackTitle: tr("common.back"),
-                    headerRight: () => (<View style={{flexDirection: 'row', alignItems: 'center', gap: 4}}>
+                    headerRight: canEdit ? () => (<View style={{flexDirection: 'row', alignItems: 'center', gap: 4}}>
                             <Pressable accessibilityRole="button" accessibilityLabel={tr("gameDetails.editA11y")}
-                                       accessibilityHint={tr("gameDetails.copyTitleHint")} onPress={() => edit()}
+                                       accessibilityHint={tr("gameDetails.copyTitleHint")} onPress={editAction()}
                                        onLongPress={() => copy("title", game.title)}
                                        style={{width: 44, height: 44, alignItems: "center", justifyContent: "center"}}>
                                 <SymbolView name={copied === "title" ? "checkmark" : "square.and.pencil"} size={28} tintColor={t.text}/>
                             </Pressable>
                             {!isLocal && <GameShareButton gameId={game.game_id} title={game.title}/>}
                         </View>
-                    ),
+                    ) : undefined,
                 }}
             />
             <ScreenScrollView contentContainerStyle={[screenContent.detail, {gap: 10, padding: 8}]}
@@ -196,7 +149,7 @@ export default function GameDetailsScreen() {
                 ]}>
 
                     {failed && <Text style={{color: t.destructive}}>{tr("screens.localMode.screenshotError")}</Text>}
-                    <ScreenshotCarousel images={galleryImages} isLocal={isLocal} onOpen={setSelectedIndex}/>
+                    <ScreenshotCarousel images={galleryImages} isLocal={isLocal}/>
                     <View style={{
                         padding: 8,
                         flexDirection: 'row',
@@ -206,7 +159,7 @@ export default function GameDetailsScreen() {
                         gap: 8,
                     }}>
                         {game.status ? (
-                            <Pressable accessibilityRole="button" onPress={() => edit("status")}
+                            <Pressable accessibilityRole={canEdit ? "button" : undefined} disabled={!canEdit} onPress={editAction("status")}
                                 style={[
                                     styles.badge,
                                     {
@@ -215,26 +168,24 @@ export default function GameDetailsScreen() {
                                     },
                                 ]}
                             >
-                                <Text style={{color: '#fff', fontWeight: '700', fontSize: isLargeScreen ? 15 : 13}}>
-                                    {STATUS_CONFIG[game.status]?.label}
+                                <Text style={{color: STATUS_CONFIG[game.status]?.text, fontWeight: '700', fontSize: isLargeScreen ? 15 : 13}}>
+                                    {STATUS_CONFIG[game.status] && STATUS_CONFIG[game.status].label}
                                 </Text>
                             </Pressable>
                         ) : null}
 
-                        {platform ? (
-                            <Pressable accessibilityRole="button" onPress={() => edit("play_time")} style={[
+                        {game.platform ? (
+                            <Pressable accessibilityRole={canEdit ? "button" : undefined} disabled={!canEdit} onPress={editAction("play_time")} style={[
                                 styles.badge,
                                 {
                                     backgroundColor: theme === 'dark' ? '#2C2C2E' : '#F2F2F7',
+                                    flexDirection: "row", alignItems: "center", gap: 5,
                                 }
                             ]}>
-                                <Text style={[styles.boldFont, {color: platform.text, fontSize: isLargeScreen ? 15 : 13}]}
-                                      numberOfLines={1}
-                                      adjustsFontSizeToFit
-                                      minimumFontScale={0.8}>
-                                    {typeof game.play_time === 'number'
-                                        ? `${game.play_time.toLocaleString(i18n.language)} h · ${platform.label}`
-                                        : `via ${platform.label}`}
+                                <Text style={[styles.boldFont, {color: platform?.text ?? t.text, textAlign: "center", flexShrink: 1,
+                                    fontSize: isLargeScreen ? 15 : 13}]}>
+                                    {typeof game.play_time === "number" ? game.play_time.toLocaleString(i18n.language) + " h · " : ""}
+                                    {game.platform}
                                 </Text>
                             </Pressable>
                         ) : null}
@@ -244,7 +195,7 @@ export default function GameDetailsScreen() {
 
                         <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'}}>
                             {label ? (
-                                <Pressable accessibilityRole="button" onPress={() => edit("progress")} style={{gap: 2, flexShrink: 1}}>
+                                <Pressable accessibilityRole={canEdit ? "button" : undefined} disabled={!canEdit} onPress={editAction("progress")} style={{gap: 2, flexShrink: 1}}>
                                     <Text style={{
                                         fontSize: 12,
                                         color: t.secondaryText,
@@ -255,10 +206,10 @@ export default function GameDetailsScreen() {
                                     </Text>
                                 </Pressable>
                             ) : (
-                                <Text onPress={() => edit("progress")} style={{fontSize: 16, fontWeight: '600', color: t.secondaryText}}>{tr("gameDetails.noProgress")}</Text>)}
+                                <Text onPress={editAction("progress")} style={{fontSize: 16, fontWeight: '600', color: t.secondaryText}}>{tr("gameDetails.noProgress")}</Text>)}
 
                             {typeof game.rating === 'number' && (
-                                <Pressable accessibilityRole="button" onPress={() => edit("rating")} accessibilityLabel={game.rating + "/5"} style={{flexDirection: 'row', gap: 4}}>
+                                <Pressable accessibilityRole={canEdit ? "button" : undefined} disabled={!canEdit} onPress={editAction("rating")} accessibilityLabel={game.rating + "/5"} style={{flexDirection: 'row', gap: 4}}>
                                     {[1, 2, 3, 4, 5].map(star => (
                                         <SymbolView
                                             key={star}
@@ -285,7 +236,7 @@ export default function GameDetailsScreen() {
                                 alignSelf: 'center'
                             }}>
                                 {game.start_date ? (
-                                    <Text onPress={() => edit("start_date")} style={{color: '#51d834', fontWeight: '700', fontSize: isLargeScreen ? 15 : 13}}
+                                    <Text onPress={editAction("start_date")} style={{color: '#51d834', fontWeight: '700', fontSize: isLargeScreen ? 15 : 13}}
                                           numberOfLines={1}
                                           adjustsFontSizeToFit
                                           minimumFontScale={0.8}>
@@ -300,7 +251,7 @@ export default function GameDetailsScreen() {
                                 />
 
                                 {game.end_date ? (
-                                    <Text onPress={() => edit("end_date")} style={{color: '#607de8', fontWeight: '700', fontSize: isLargeScreen ? 15 : 13}}
+                                    <Text onPress={editAction("end_date")} style={{color: '#607de8', fontWeight: '700', fontSize: isLargeScreen ? 15 : 13}}
                                           numberOfLines={1}
                                           adjustsFontSizeToFit
                                           minimumFontScale={0.8}>
@@ -310,7 +261,7 @@ export default function GameDetailsScreen() {
                             </View>
                         )}
 
-                        {game.notes && <GameNotes key={game.db_id + game.notes} notes={game.notes} edit={() => edit("notes")}/>}
+                        {game.notes && <GameNotes key={game.db_id + game.notes} notes={game.notes} edit={editAction("notes")}/>}
 
                         {(() => {
                             const gameGroups = getGroupsForGame(game.db_id ?? game.game_id);
@@ -348,6 +299,7 @@ export default function GameDetailsScreen() {
                     borderColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA',
                 }]}>
                     <Pressable
+                        accessibilityRole="button" accessibilityState={{expanded: showDetails}}
                         onPress={() => setShowDetails(prev => !prev)}
                         style={{
                             flexDirection: 'row',
@@ -374,12 +326,7 @@ export default function GameDetailsScreen() {
                             borderTopWidth: StyleSheet.hairlineWidth,
                             borderTopColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA',
                         }}>
-                            {game.genre ? (
-                                <View style={{flexDirection: 'row', justifyContent: 'space-between'}}>
-                                    <Text style={{color: t.secondaryText, fontSize: 14}}>{tr("gameDetails.genre")}</Text>
-                                    <Text style={{color: t.text, fontSize: 14, fontWeight: '600', flex: 1, textAlign: 'right'}}>{game.genre}</Text>
-                                </View>
-                            ) : null}
+                            <GameMetadata genre={game.genre}/>
 
                             {game.publisher ? (
                                 <View style={{flexDirection: 'row', justifyContent: 'space-between'}}>
@@ -410,7 +357,7 @@ export default function GameDetailsScreen() {
                                         {tr(String(game.game_id).startsWith("igdb-") ? "gameDetails.igdbScore" : "gameDetails.metacritic")}
                                     </Text>
                                     <View style={{
-                                        backgroundColor: metacriticColor,
+                                        backgroundColor: catalogScoreColor(game.metacriticScore),
                                         width: 36,
                                         height: 36,
                                         borderRadius: 4,
@@ -419,7 +366,7 @@ export default function GameDetailsScreen() {
                                         borderColor: 'rgba(0,0,0,0.1)'
                                     }}>
                                         <Text style={{
-                                            color: '#FFFFFF',
+                                            color: '#000000',
                                             fontSize: 16,
                                             fontWeight: 'bold'
                                         }}>
@@ -429,97 +376,8 @@ export default function GameDetailsScreen() {
                                 </View>
                             ) : null}
 
-                            {game.series && game.series.length > 0 ? (
-                                <View style={{gap: 8, marginTop: 8}}>
-                                    <Text style={{color: t.secondaryText, fontSize: 14, marginBottom: 4}}>
-                                        {tr("gameDetails.seriesSection")}
-                                    </Text>
-                                    {prequel ? (() => {
-                                        const year = prequel.released ? prequel.released.split('-')[0] : '';
-                                        return (
-                                            <Pressable
-                                                key={`prequel-${prequel.id}`}
-                                                onPress={() => navigateToReferencedGame(prequel)}
-                                                style={{
-                                                    flexDirection: 'row',
-                                                    alignItems: 'center',
-                                                    gap: 12,
-                                                    backgroundColor: theme === 'dark' ? '#2C2C2E' : '#F2F2F7',
-                                                    padding: 8,
-                                                    borderRadius: 8,
-                                                }}
-                                            >
-                                                <Image
-                                                    source={{uri: imageUrl(prequel.background_image)}}
-                                                    style={{width: 100, aspectRatio: 10 / 7, borderRadius: 4}}
-                                                    contentFit="cover"
-                                                    cachePolicy={isLocal ? "memory" : "memory-disk"}
-                                                    transition={{duration: 200, effect: "cross-dissolve"}}
-                                                />
-                                                <View style={{flex: 1}}>
-                                                    <Text
-                                                        style={{color: t.text, fontSize: 14, fontWeight: '600'}}
-                                                        numberOfLines={1}
-                                                    >
-                                                        {prequel.name}
-                                                    </Text>
-                                                    {year ? (
-                                                        <Text style={{color: t.secondaryText, fontSize: 12}}>
-                                                            {year}.
-                                                        </Text>
-                                                    ) : null}
-                                                </View>
-                                            </Pressable>
-                                        );
-                                    })() : (
-                                        <Text style={{color: t.secondaryText, fontSize: 13, fontStyle: 'italic'}}>
-                                            {tr("gameDetails.noPrequel")}
-                                        </Text>
-                                    )}
-                                    {sequel ? (() => {
-                                        const year = sequel.released ? sequel.released.split('-')[0] : '';
-                                        return (
-                                            <Pressable
-                                                key={`sequel-${sequel.id}`}
-                                                onPress={() => navigateToReferencedGame(sequel)}
-                                                style={{
-                                                    flexDirection: 'row',
-                                                    alignItems: 'center',
-                                                    gap: 12,
-                                                    backgroundColor: theme === 'dark' ? '#2C2C2E' : '#F2F2F7',
-                                                    padding: 8,
-                                                    borderRadius: 8,
-                                                }}
-                                            >
-                                                <Image
-                                                    source={{uri: imageUrl(sequel.background_image)}}
-                                                    style={{width: 100, aspectRatio: 10 / 7, borderRadius: 4}}
-                                                    contentFit="cover"
-                                                    cachePolicy={isLocal ? "memory" : "memory-disk"}
-                                                    transition={{duration: 200, effect: "cross-dissolve"}}
-                                                />
-                                                <View style={{flex: 1}}>
-                                                    <Text
-                                                        style={{color: t.text, fontSize: 14, fontWeight: '600'}}
-                                                        numberOfLines={1}
-                                                    >
-                                                        {sequel.name}
-                                                    </Text>
-                                                    {year ? (
-                                                        <Text style={{color: t.secondaryText, fontSize: 12}}>
-                                                            {year}.
-                                                        </Text>
-                                                    ) : null}
-                                                </View>
-                                            </Pressable>
-                                        );
-                                    })() : (
-                                        <Text style={{color: t.secondaryText, fontSize: 13, fontStyle: 'italic'}}>
-                                            {tr("gameDetails.noSequel")}
-                                        </Text>
-                                    )}
-                                </View>
-                            ) : null}
+                            <GameSeries title={game.title} series={game.series} release={game.releaseDate} id={game.game_id}
+                                        onOpen={navigateToReferencedGame}/>
 
                             {game.about ? (
                                 <View style={{gap: 4}}>
@@ -533,13 +391,6 @@ export default function GameDetailsScreen() {
                 </View>
 
             </ScreenScrollView>
-            {selectedIndex !== null && (
-                <ImageGallery
-                    images={galleryImages}
-                    initialIndex={selectedIndex}
-                    onClose={() => setSelectedIndex(null)}
-                />
-            )}
         </>
 
     );

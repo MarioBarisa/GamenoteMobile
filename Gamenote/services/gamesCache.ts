@@ -1,9 +1,9 @@
 import type {Game} from "@/common/Game";
 import type {supabase} from "@/services/supabase";
-import {fetchUserRows, supabaseRowToGame} from "@/services/userGameRows";
+import {fetchUserRows, supabaseRowToGame, USER_GAME_COLUMNS} from "@/services/userGameRows";
 
 type GamesPatch = (games: Game[]) => Game[];
-type Snapshot = {games: Game[]; isLoading: boolean; error: string | null; hasLoaded: boolean};
+type Snapshot = {games: Game[]; confirmed?: Game[]; isLoading: boolean; error: string | null; hasLoaded: boolean};
 type Entry = {
     games: Game[];
     snapshot: Snapshot;
@@ -13,6 +13,7 @@ type Entry = {
     pending?: Promise<boolean>;
     outdated: boolean;
     deletedDuringRead: Set<string>;
+    checkIds?: Set<string>;
     optimistic: Set<GamesPatch>;
     writes: Promise<void>;
     changes: Map<string, () => void>;
@@ -63,13 +64,13 @@ function notify(userId: string) {
 function publish(userId: string, entry: Entry, status?: Partial<Omit<Snapshot, "games">>) {
     let games = entry.games;
     for (const patch of entry.optimistic) games = patch(games);
-    entry.snapshot = {...entry.snapshot, ...status, games};
+    entry.snapshot = {...entry.snapshot, ...status, games, confirmed: entry.games};
     notify(userId);
 }
 
 export function getFreshGames(userId: string, {maxAge = 300_000, requireRealtime = true} = {}) {
     const entry = cache.get(userId);
-    if (!entry || entry.fetchedAt === null || Date.now() - entry.fetchedAt >= maxAge) return null;
+    if (!entry || entry.checkIds || entry.fetchedAt === null || Date.now() - entry.fetchedAt >= maxAge) return null;
     return !requireRealtime || entry.connected ? entry.snapshot.games : null;
 }
 
@@ -90,29 +91,65 @@ export function needsForegroundRefresh(userId: string) {
 }
 
 function sameGame(first: Game | undefined, second: Game) {
-    return first !== undefined && JSON.stringify(first) === JSON.stringify(second);
+    if (first === second) return true;
+    if (!first) return false;
+    for (const key of Object.keys(second) as (keyof Game)[]) {
+        if (first[key] === second[key]) continue;
+        if (key !== "series" && key !== "screenshot_urls") return false;
+        if (JSON.stringify(first[key]) !== JSON.stringify(second[key])) return false;
+    }
+    return true;
 }
 
 export function loadGames(database: typeof supabase, userId: string, {force = false, silent = false} = {}) {
     const entry = getEntry(userId);
-    if (entry.pending) return entry.pending;
+    if (entry.pending) {
+        if (force && entry.checkIds) invalidateGames(userId);
+        return entry.pending;
+    }
     if (!force && getFreshGames(userId, {requireRealtime: false})) return Promise.resolve(false);
 
+    return readGames(database, userId, entry, silent);
+}
+
+async function checkRows(database: typeof supabase, userId: string, entry: Entry, ids: string[]) {
+    const {data, error, count} = await database.from("games")
+        .select(USER_GAME_COLUMNS, {count: "exact"})
+        .eq("user_id", userId)
+        .in("id", ids)
+        .abortSignal(entry.controller.signal);
+    if (error) throw error;
+    if (!data || count !== ids.length || data.length !== count) return null;
+    const updated = new Map(entry.games.map(game => [game.db_id, game]));
+    for (const row of data) updated.set(row.id, supabaseRowToGame(row));
+    const games = Array.from(updated.values());
+    if (games.length > entry.games.length) games.sort((a, b) => (a.db_id ?? "").localeCompare(b.db_id ?? ""));
+    return games;
+}
+
+function readGames(database: typeof supabase, userId: string, entry: Entry, silent: boolean) {
     const {signal} = entry.controller;
     entry.pending = Promise.resolve().then(async () => {
         try {
             while (!signal.aborted) {
+                if (entry.outdated || !entry.connected || (entry.checkIds?.size ?? 0) > 100) entry.checkIds = undefined;
+                const ids = entry.checkIds ? [...entry.checkIds] : undefined;
+                entry.checkIds?.clear();
                 entry.outdated = false;
                 entry.deletedDuringRead.clear();
                 try {
                     const startedBeforeRealtime = !entry.connected;
-                    const games = await fetchUserRows(database, userId, signal);
+                    const games = ids ? await checkRows(database, userId, entry, ids) : await fetchUserRows(database, userId, signal);
                     if (signal.aborted) return false;
-                    if (games.some(game => game.db_id && entry.deletedDuringRead.has(game.db_id))) {
+                    if (!games || games.some(game => game.db_id && entry.deletedDuringRead.has(game.db_id))) {
                         entry.fetchedAt = null;
                         entry.outdated = true;
                     }
-                    if (entry.outdated) continue;
+                    if (entry.outdated || !games) continue;
+                    if (ids && entry.checkIds?.size) {
+                        for (const id of ids) entry.checkIds.add(id);
+                        continue;
+                    }
 
                     const previous = new Map(entry.games.map(game => [game.db_id, game]));
                     const next = games.map(game => {
@@ -122,12 +159,16 @@ export function loadGames(database: typeof supabase, userId: string, {force = fa
                     if (next.length !== entry.games.length || next.some((game, i) => game !== entry.games[i])) entry.games = next;
                     // Pokrij promjene tijekom spajanja na Realtime.
                     const recheck = startedBeforeRealtime && entry.connected;
-                    entry.fetchedAt = recheck ? null : Date.now();
+                    if (!ids) entry.fetchedAt = recheck ? null : Date.now();
                     publish(userId, entry, {isLoading: false, error: null, hasLoaded: true});
-                    if (recheck) continue;
+                    if (recheck || entry.outdated || entry.checkIds?.size) continue;
                     return true;
                 } catch (error) {
                     if (signal.aborted) return false;
+                    if (ids) {
+                        entry.fetchedAt = null;
+                        entry.outdated = true;
+                    }
                     if (entry.outdated) continue;
                     const message = (error as {message?: string} | null)?.message || 'Failed to load games';
                     console.error('Failed to fetch user games:', error);
@@ -138,6 +179,7 @@ export function loadGames(database: typeof supabase, userId: string, {force = fa
             return false;
         } finally {
             entry.deletedDuringRead.clear();
+            entry.checkIds = undefined;
             entry.pending = undefined;
         }
     });
@@ -155,7 +197,9 @@ export function invalidateGames(userId: string) {
     return false;
 }
 
-export function writeGames(userId: string, optimistic: GamesPatch, write: (signal: AbortSignal) => Promise<GamesPatch>) {
+type GamesCommit = {id: string; apply: GamesPatch};
+
+export function writeGames(userId: string, optimistic: GamesPatch, write: (signal: AbortSignal) => Promise<GamesCommit>) {
     const entry = getEntry(userId);
     const {signal} = entry.controller;
     entry.optimistic.add(optimistic);
@@ -166,7 +210,7 @@ export function writeGames(userId: string, optimistic: GamesPatch, write: (signa
             signal.throwIfAborted();
             const commit = await write(signal);
             if (!signal.aborted) {
-                entry.games = commit(entry.games);
+                entry.games = commit.apply(entry.games);
                 if (entry.pending) entry.outdated = true;
             }
         } finally {
@@ -184,7 +228,7 @@ export function writeGames(userId: string, optimistic: GamesPatch, write: (signa
     return result;
 }
 
-export function subscribeToGames(database: typeof supabase, userId: string, refresh: (force: boolean) => void) {
+export function subscribeToGames(database: typeof supabase, userId: string, refresh: (force: boolean) => void, mirrored?: () => void) {
     const entry = getEntry(userId);
     const channel = database.channel(`library:${userId}:${++channelSequence}`, {
         config: {postgres_changes_options: {wait: true}},
@@ -194,18 +238,38 @@ export function subscribeToGames(database: typeof supabase, userId: string, refr
     const invalidate = () => {
         if (invalidateGames(userId)) refresh(true);
     };
-    const applyChange = (id: unknown, change: () => void) => {
-        if (typeof id !== "string" || entry.controller.signal.aborted) return;
+    const applyChange = (id: string, change: () => void) => {
         if (entry.optimistic.size) entry.changes.set(id, change);
         else change();
     };
-    const onWrite = ({new: row}: {new: Record<string, unknown>}) => applyChange(row.id, () => {
-        const game = supabaseRowToGame(row);
-        if (!sameGame(entry.games.find(item => item.db_id === game.db_id), game)) invalidate();
-    });
+    const onWrite = (row: Record<string, unknown>) => {
+        const id = row.id;
+        if (typeof id !== "string" || entry.controller.signal.aborted || (row.user_id && row.user_id !== userId)) return;
+        applyChange(id, () => {
+            if (entry.checkIds) {
+                entry.checkIds.add(id);
+                return;
+            }
+            if (entry.pending) {
+                invalidate();
+                return;
+            }
+            const current = entry.games.find(item => item.db_id === id);
+            if (sameGame(current, supabaseRowToGame(row))) return;
+            if (!entry.connected || entry.fetchedAt === null || entry.snapshot.error) {
+                invalidate();
+                return;
+            }
+            // Redoslijed Realtime poruka nije zajamčen.
+            entry.checkIds = new Set([id]);
+            void readGames(database, userId, entry, true).then(loaded => {
+                if (loaded && !entry.controller.signal.aborted) mirrored?.();
+            });
+        });
+    };
 
-    channel.on('postgres_changes', {...changes, event: 'INSERT', filter}, onWrite);
-    channel.on('postgres_changes', {...changes, event: 'UPDATE', filter}, onWrite);
+    channel.on('postgres_changes', {...changes, event: 'INSERT', filter}, ({new: row}) => onWrite(row));
+    channel.on('postgres_changes', {...changes, event: 'UPDATE', filter}, ({new: row}) => onWrite(row));
     channel.on('postgres_changes', {...changes, event: 'DELETE'}, ({old}) => {
         const id = old?.id;
         if (typeof id !== "string" || entry.controller.signal.aborted) return;

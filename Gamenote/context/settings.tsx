@@ -19,7 +19,12 @@ export function isCloudSourceAvailable() {
     return cloudAvailable;
 }
 
+const displayDefaults = {collapseDetails: false, genreText: false, showGroupSearch: true};
+type DisplayOption = keyof typeof displayDefaults;
+
 type SettingsContextValue = {
+    display: typeof displayDefaults;
+    setDisplayOption: (key: DisplayOption, value: boolean) => void;
     vibrationsEnabled: boolean;
     setVibrationsEnabled: (value: boolean) => void;
     compactCards: boolean;
@@ -43,11 +48,17 @@ const SettingsContext = createContext<SettingsContextValue | undefined>(undefine
 export function SettingsProvider({children}: { children: ReactNode }) {
     const [vibrationsEnabled, setVibrationsEnabled] = useState(true);
     const [compactCards, setCompactCards] = useState(true);
+    const [display, setDisplay] = useState(displayDefaults);
+    const setDisplayOption = useCallback((key: DisplayOption, enabled: boolean) => {
+        setDisplay(current => ({...current, [key]: enabled}));
+        void AsyncStorage.setItem(key, String(enabled)).catch(() => {});
+    }, []);
     const [tcgMode, setTCGMode] = useState(false);
     const [tcgSettingsLoaded, setTCGSettingsLoaded] = useState(false);
     const tcgChanged = useRef(false);
     const [sourceSettings, setSourceSettings] = useState<SourceSettings | null>(null);
     const currentSource = useRef<SourceSettings | null>(null);
+    const [failed, setFailed] = useState(false);
     const [language, setLanguageState] = useState(getCurrentLanguage());
 
     const applySourceSettings = useCallback((next: SourceSettings) => {
@@ -58,9 +69,13 @@ export function SettingsProvider({children}: { children: ReactNode }) {
 
     useEffect(() => {
         let active = true;
+        const timeout = setTimeout(() => {
+            if (active && !currentSource.current) setFailed(true);
+        }, 10000);
         AsyncStorage.multiGet([
-            LOCAL_MODE_KEY, SOURCE_KEY, LOCAL_ONBOARDING_KEY, VIBRATIONS_KEY, COMPACT_KEY, LANGUAGE_KEY, TCG_KEY,
+            LOCAL_MODE_KEY, SOURCE_KEY, LOCAL_ONBOARDING_KEY, VIBRATIONS_KEY, COMPACT_KEY, LANGUAGE_KEY, TCG_KEY, ...Object.keys(displayDefaults),
         ]).then(rows => {
+            clearTimeout(timeout);
             if (!active) return;
             const settings = Object.fromEntries(rows);
             const enabled = settings[LOCAL_MODE_KEY] === "true";
@@ -71,6 +86,11 @@ export function SettingsProvider({children}: { children: ReactNode }) {
             });
             if (settings[VIBRATIONS_KEY] !== null) setVibrationsEnabled(settings[VIBRATIONS_KEY] === "true");
             if (settings[COMPACT_KEY] !== null) setCompactCards(settings[COMPACT_KEY] === "true");
+            setDisplay({
+                collapseDetails: settings.collapseDetails === "true",
+                genreText: settings.genreText === "true",
+                showGroupSearch: settings.showGroupSearch !== "false",
+            });
             const savedLanguage = settings[LANGUAGE_KEY];
             if (savedLanguage && savedLanguage !== getCurrentLanguage()) {
                 setLanguageState(savedLanguage);
@@ -82,11 +102,12 @@ export function SettingsProvider({children}: { children: ReactNode }) {
             }
             setTCGSettingsLoaded(true);
         }).catch(() => {
+            clearTimeout(timeout);
             if (!active) return;
             setTCGSettingsLoaded(true);
-            if (!currentSource.current) applySourceSettings({enabled: false, source: "cloud", onboardingSeen: false});
+            if (!currentSource.current) setFailed(true);
         });
-        return () => { active = false; };
+        return () => { active = false; clearTimeout(timeout); };
     }, [applySourceSettings]);
 
     const setLocalModeEnabled = useCallback(async (enabled: boolean) => {
@@ -127,30 +148,30 @@ export function SettingsProvider({children}: { children: ReactNode }) {
 
     const setAndPersistVibrations = (value: boolean) => {
         setVibrationsEnabled(value);
-        AsyncStorage.setItem(VIBRATIONS_KEY, String(value));
+        void AsyncStorage.setItem(VIBRATIONS_KEY, String(value)).catch(() => {});
     };
 
     const setAndPersistCompact = (value: boolean) => {
         setCompactCards(value);
-        AsyncStorage.setItem(COMPACT_KEY, String(value));
+        void AsyncStorage.setItem(COMPACT_KEY, String(value)).catch(() => {});
     };
 
     const setAndPersistTCG = useCallback((value: boolean) => {
         tcgChanged.current = true;
         if (value) void preloadFoilTextures();
         setTCGMode(value);
-        AsyncStorage.setItem(TCG_KEY, String(value));
+        void AsyncStorage.setItem(TCG_KEY, String(value)).catch(() => {});
     }, []);
 
     const setAndPersistLanguage = useCallback((value: string) => {
         setLanguageState(value);
         changeLanguage(value);
-        AsyncStorage.setItem(LANGUAGE_KEY, value);
+        void AsyncStorage.setItem(LANGUAGE_KEY, value).catch(() => {});
     }, []);
 
     const value = useMemo(
         () => ({
-            vibrationsEnabled,
+            display, setDisplayOption, vibrationsEnabled,
             setVibrationsEnabled: setAndPersistVibrations,
             compactCards,
             setCompactCards: setAndPersistCompact,
@@ -167,9 +188,10 @@ export function SettingsProvider({children}: { children: ReactNode }) {
             language,
             setLanguage: setAndPersistLanguage,
         }),
-        [vibrationsEnabled, compactCards, tcgMode, tcgSettingsLoaded, setAndPersistTCG, sourceSettings, setLocalModeEnabled, activateLocalMode, claimLocalModeOnboarding, setActiveSource, language, setAndPersistLanguage]
+        [display, setDisplayOption, vibrationsEnabled, compactCards, tcgMode, tcgSettingsLoaded, setAndPersistTCG, sourceSettings, setLocalModeEnabled, activateLocalMode, claimLocalModeOnboarding, setActiveSource, language, setAndPersistLanguage]
     );
 
+    if (failed) throw new Error("settingsUnavailable");
     return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }
 

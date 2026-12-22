@@ -1,3 +1,4 @@
+import {parseParam} from "@/utils/catalog";
 import {useFormSave, useMembershipChanges, saveError} from "@/hooks/useFormSave";
 import {useGameForm} from "@/hooks/useGameForm";
 import LocalGamePhotos from "@/components/LocalGamePhotos";
@@ -28,21 +29,28 @@ import {useTranslation} from "react-i18next";
 import SelectMenu from "@/components/SelectMenu";
 
 export default function ModalEdit() {
-    const {t: tr, i18n} = useTranslation();
     const {game: gameParam, target} = useLocalSearchParams<{ target?: string; game: string }>();
+    const {games, isLoading} = useUserGames();
+    const {t: tr} = useTranslation();
+    const {themeColors: t} = useTheme();
+    const recordId = parseParam(gameParam)?.db_id;
+    const record = typeof recordId === "string" && recordId ? games.find(game => game.db_id === recordId) : undefined;
+    if (!record) {
+        if (isLoading) return <ActivityIndicator/>;
+        return <Text style={{padding: 20, color: t.text}}>{tr("gameDetails.notFound")}</Text>;
+    }
+    return <EditGameForm key={recordId} record={record} target={target}/>;
+}
+
+function EditGameForm({record, target}: {record: Game; target?: string}) {
+    const {t: tr, i18n} = useTranslation();
     const {theme, themeColors: t} = useTheme();
     const {updateGame} = useUserGames();
     const {activeSource, document} = useLocalMode();
     const progressModes = activeSource === "local" ? [...PROGRESS_MODES, ...document?.trackers ?? []] : PROGRESS_MODES;
-    const {groups, addGameToGroup, removeGameFromGroup, getGroupsForGame} = useGroups();
+    const {groups, membershipOperations, getGroupsForGame} = useGroups();
 
-    const original: Game = (() => {
-        try {
-            return gameParam ? JSON.parse(gameParam) : {}
-        } catch {
-            return {}
-        }
-    })();
+    const [original] = useState(record);
 
     const [picking, setPicking] = useState(false);
     const [photos, setPhotos] = useState<LocalPhotoChanges>({added: [], removed: []});
@@ -64,7 +72,7 @@ export default function ModalEdit() {
 
     const patch = (key: keyof Game, value: any) => setForm(prev => ({...prev, [key]: value}));
 
-    const initialGroupIds = getGroupsForGame(original.db_id ?? original.game_id).map(g => g.id);
+    const initialGroupIds = getGroupsForGame(original.db_id ?? "").map(g => g.id);
     const {add: toAdd, remove: toRemove, isSelected, toggle} = useMembershipChanges(initialGroupIds);
     const local = activeSource === "local";
     const {setScroll, ...fields} = useGameForm(form, setForm, false, local, false, target);
@@ -78,19 +86,18 @@ export default function ModalEdit() {
         if (!id) return Alert.alert(tr("gameDetails.notFound"));
         if (!save.begin()) return;
         try {
-            if (local) {
-                await updateGame(id, {...form, title: form.title?.trim()}, {add: toAdd, remove: toRemove}, photos);
-                return save.close();
-            }
             const changes: Partial<Game> = {};
             for (const key of Object.keys(form) as (keyof Game)[]) {
-                if (key !== "title" && form[key] !== original[key]) Object.assign(changes, {[key]: form[key]});
+                if (key === "title" && !local) continue;
+                const value = key === "title" ? form.title?.trim() : form[key];
+                if (value !== original[key]) Object.assign(changes, {[key]: value});
+            }
+            if (local) {
+                await updateGame(id, changes, {add: toAdd, remove: toRemove}, photos, original);
+                return save.close();
             }
             if (Object.keys(changes).length) await updateGame(id, changes);
-            await save.finish([
-                ...toRemove.map(group => () => removeGameFromGroup(id, group)),
-                ...toAdd.map(group => () => addGameToGroup(id, group)),
-            ]);
+            await save.finish(membershipOperations("game_id", id, toAdd, toRemove));
         } catch (error) {
             save.unlock();
             if (error instanceof GameNotFoundError) {
@@ -187,9 +194,9 @@ export default function ModalEdit() {
                         onSelect={value => fields.changeTracker(form.platform, value as ProgressModeKey)}
                     />
                 </View>
-                <View {...fields.row("progress")} style={styles.row}>
+                <View {...fields.row("progress")} style={styles.progressRow}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.achievementsLabel')}</Text>
-                    <View style={styles.controls}>
+                    <View style={styles.progressPair}>
                         <TextInput {...fields.input("progress")} accessibilityLabel={tr("editGame.achievementsLabel")} editable={!saving} style={[styles.numInput, {
                             color: t.text,
                             backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
@@ -198,7 +205,7 @@ export default function ModalEdit() {
                                    onChangeText={v => {
                                        if (/^\d*$/.test(v)) patch('progress_value', v === '' ? undefined : Number(v));
                                    }}
-                                   keyboardType="number-pad"
+                                   maxFontSizeMultiplier={1.4} keyboardType="number-pad"
                                    placeholder={tr('editGame.achievementPlaceholder')}
                                    placeholderTextColor={t.secondaryText}
                                    maxLength={4}/>
@@ -211,7 +218,7 @@ export default function ModalEdit() {
                                    onChangeText={v => {
                                        if (/^\d*$/.test(v)) patch('progress_total', v === '' ? undefined : Number(v));
                                    }}
-                                   keyboardType="number-pad"
+                                   maxFontSizeMultiplier={1.4} keyboardType="number-pad"
                                    placeholder={tr('editGame.achievementPlaceholder')}
                                    placeholderTextColor={t.secondaryText}
                                    maxLength={4}/>

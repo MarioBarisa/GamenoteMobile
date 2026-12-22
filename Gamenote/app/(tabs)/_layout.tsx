@@ -61,15 +61,15 @@ export default function TabsLayout() {
             timer = setTimeout(() => {
                 welcomeOpened.current = true;
                 router.push("/(modals)/onboardingModal");
-                AsyncStorage.setItem(ONBOARDING_KEY, 'true');
+                void AsyncStorage.setItem(ONBOARDING_KEY, 'true').catch(() => {});
             }, 300);
-        });
+        }).catch(() => {});
         return () => { active = false; clearTimeout(timer); };
     }, [loggedIn, activeSource]);
 
     useEffect(() => {
         if (vibrationsEnabled && tabSegment && tabSegment !== previousTabRef.current) {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
             previousTabRef.current = tabSegment;
         }
     }, [tabSegment, vibrationsEnabled]);

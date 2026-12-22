@@ -21,7 +21,12 @@ async function preparePhoto(uri: string, kind: PhotoKind) {
         const image = await context.renderAsync();
         try {
             const result = await image.saveAsync({format: SaveFormat.JPEG, compress: 0.9});
-            return new File(result.uri);
+            const file = new File(result.uri);
+            if (file.size > 12 * 1024 ** 2) {
+                removeCachedPhoto(file);
+                throw new Error("localPhotoSize");
+            }
+            return file;
         } finally {
             image.release();
         }
@@ -35,6 +40,7 @@ export async function pickLocalPhotos(kind: PhotoKind) {
     const selection = await launchImageLibraryAsync({
         mediaTypes: ["images"], allowsMultipleSelection: multiple, orderedSelection: multiple,
         preferredAssetRepresentationMode: UIImagePickerPreferredAssetRepresentationMode.Current,
+        selectionLimit: multiple ? 20 : 1,
         quality: 1,
     });
     if (selection.canceled) return [];

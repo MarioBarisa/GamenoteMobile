@@ -26,6 +26,17 @@ function useLocalModeState(reopenDatabase: () => void) {
     const current = useRef({cloudUserId, knownCloudUserId, localModeEnabled, mirrorEnabled, username});
     const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const syncing = useRef<Promise<void> | null>(null);
+    const pausedMirror = useRef<string | null>(null);
+
+    const pauseMirrorForDeletion = useCallback((userId: string) => {
+        pausedMirror.current = userId;
+        clearTimeout(timer.current);
+        return () => { pausedMirror.current = null; };
+    }, []);
+
+    useLayoutEffect(() => {
+        pausedMirror.current = null;
+    }, [cloudUserId]);
 
     useLayoutEffect(() => {
         current.current = {cloudUserId, knownCloudUserId, localModeEnabled, mirrorEnabled, username};
@@ -49,13 +60,13 @@ function useLocalModeState(reopenDatabase: () => void) {
 
     const flushMirror = useCallback((action: "auto" | "manual" | "enable" | "disable" = "auto") => {
         const {cloudUserId: userId, localModeEnabled, mirrorEnabled} = current.current;
-        if (!userId || !isCloudSourceAvailable() || !localModeEnabled) return;
+        if (!userId || pausedMirror.current === userId || !isCloudSourceAvailable() || !localModeEnabled) return;
         if (action !== "enable" && !mirrorEnabled) return;
         if (action !== "auto" && syncing.current) return;
         clearTimeout(timer.current);
         timer.current = undefined;
         const revision = getLocalState().resetRevision;
-        const isCurrent = () => current.current.localModeEnabled && getLocalState().resetRevision === revision &&
+        const isCurrent = () => pausedMirror.current !== userId && current.current.localModeEnabled && getLocalState().resetRevision === revision &&
             (isCloudSourceAvailable() ? current.current.cloudUserId === userId : current.current.knownCloudUserId === userId);
         const run = async () => {
             if (!isCurrent() || !isCloudSourceAvailable()) return;
@@ -139,12 +150,13 @@ function useLocalModeState(reopenDatabase: () => void) {
     }, [activeSource, flushMirror, setActiveSource]);
 
     return {
+        canEditLibrary: activeSource === "local" || Boolean(cloudUserId),
         localModeEnabled, activeSource: switchingToCloud ? "local" as const : activeSource, switchingToCloud, changingSource,
         openLocalLibrary, switchSource, returnToCloudProfile, setReturnToCloudProfile, document, avatar, storageSize: size, storageError: error,
         initializeStorage, storageIssue: issue, retryStorage, legacyRemaining, eraseLocalProfile, resetRevision, mirrorEnabled, mirrorBusy,
         mirrorError: !!mirrorUserId && failedMirror === mirrorUserId, knownCloudUserId: mirrorUserId, canChangeMirror: Boolean(cloudUserId),
         lastSync: mirrorUserId ? document?.mirrors?.[mirrorUserId]?.lastSync : undefined, syncNow,
-        setMirrorEnabled, requestMirrorRefresh, igdbConfigured, refreshIgdbStatus,
+        setMirrorEnabled, requestMirrorRefresh, pauseMirrorForDeletion, igdbConfigured, refreshIgdbStatus,
     };
 }
 
@@ -152,6 +164,7 @@ const LocalModeContext = createContext<ReturnType<typeof useLocalModeState> | nu
 
 type Presentation = {
     isLocal: boolean;
+    canEditLibrary: boolean;
     custom: LocalDocument["platformColors"];
     trackers: LocalDocument["trackers"];
 };
@@ -168,7 +181,8 @@ export function LocalModeProvider({children}: {children: ReactNode}) {
     const isLocal = value.activeSource === "local";
     const custom = isLocal ? value.document?.platformColors : undefined;
     const trackers = isLocal ? value.document?.trackers : undefined;
-    const presentation = useMemo(() => ({isLocal, custom, trackers}), [isLocal, custom, trackers]);
+    const {canEditLibrary} = value;
+    const presentation = useMemo(() => ({isLocal, canEditLibrary, custom, trackers}), [isLocal, canEditLibrary, custom, trackers]);
     return <LocalModeContext.Provider value={value}>
         <SQLiteProvider key={attempt} databaseName={DATABASE_NAME} onInit={value.initializeStorage} onError={handleOpenError}>
             {null}
@@ -196,5 +210,5 @@ export function useGamePresentation() {
         const color = custom && Object.hasOwn(custom, name) ? custom[name] : undefined;
         return {label: standard?.label ?? name, text: color ?? standard?.text ?? themeColors.secondaryText};
     };
-    return {isLocal, imageUrl, platformStyle, trackers};
+    return {isLocal, canEditLibrary: presentation.canEditLibrary, imageUrl, platformStyle, trackers};
 }

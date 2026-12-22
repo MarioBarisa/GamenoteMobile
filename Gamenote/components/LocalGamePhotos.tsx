@@ -1,11 +1,12 @@
 import {useState} from "react";
-import {ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View} from "react-native";
+import {ActivityIndicator, Alert, Pressable, FlatList, StyleSheet, Text, View} from "react-native";
+import GalleryPhoto from "@/components/GalleryPhoto";
 import {Image} from "expo-image";
 import {usePhotoPicker} from "@/hooks/usePhotoPicker";
 import {SymbolView} from "expo-symbols";
 import {useTranslation} from "react-i18next";
 import {useTheme} from "@/context/theme";
-import {useLocalPoster, useLocalScreenshots} from "@/hooks/useLocalScreenshots";
+import {imageKey, useLocalPoster, useLocalScreenshots} from "@/hooks/useLocalScreenshots";
 import type {LocalPhotoChanges} from "@/services/localDatabase";
 
 type Props = {
@@ -43,7 +44,7 @@ export default function LocalGamePhotos({gameId, changes, onChange, picking, set
     }
 
     const previews = [
-        ...photos.filter(photo => !changes.removed.includes(photo.id)),
+        ...photos.filter(photo => !changes.removed.includes(photo.id)).map(photo => ({id: photo.id, uri: photo})),
         ...changes.added.map(photo => ({uri: photo.uri, id: null})),
     ];
 
@@ -69,10 +70,11 @@ export default function LocalGamePhotos({gameId, changes, onChange, picking, set
             <Text style={[styles.label, {color: colors.text}]}>{t("screens.localMode.screenshots")}</Text>
             {failed && <Text style={{color: colors.destructive}}>{t("screens.localMode.screenshotError")}</Text>}
             {previews.length > 0 && (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-                    {previews.map(({id, uri}, index) => (
-                        <View key={uri}>
-                            <Image source={{uri}} style={styles.photo} contentFit="cover" cachePolicy="memory"/>
+                <FlatList horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}
+                    data={previews} keyExtractor={item => imageKey(item.uri)} windowSize={3} initialNumToRender={5}
+                    renderItem={({item: {id, uri}, index}) => (
+                        <View>
+                            <GalleryPhoto item={uri} style={styles.photo} contentFit="cover" cachePolicy="memory"/>
                             <Pressable accessibilityRole="button" disabled={picking || saving} style={styles.remove}
                                        accessibilityLabel={t("screens.localMode.removeScreenshot", {number: index + 1})}
                                        onPress={() => onChange(id === null
@@ -81,8 +83,8 @@ export default function LocalGamePhotos({gameId, changes, onChange, picking, set
                                 <SymbolView name="minus.circle.fill" size={22} tintColor={colors.destructive}/>
                             </Pressable>
                         </View>
-                    ))}
-                </ScrollView>
+                    )}
+                />
             )}
             <Pressable accessibilityRole="button" onPress={() => choosePhotos("screenshots")} disabled={picking || saving}
                        accessibilityState={{busy: picking && !choosingPoster}} style={styles.add}>

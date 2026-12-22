@@ -4,6 +4,7 @@ import * as SplashScreen from "expo-splash-screen";
 import {Stack} from "expo-router";
 import {useTranslation} from "react-i18next";
 import {UserGamesProvider} from "@/context/UserGamesContext";
+import {GalleryProvider} from "@/context/gallery";
 import {RecapProvider} from "@/context/recap";
 import {GroupsProvider} from "@/context/GroupsContext";
 import {ThemeProvider, useTheme} from "@/context/theme";
@@ -11,7 +12,7 @@ import {LocalModeProvider, useLocalMode} from "@/context/localMode";
 import {SettingsProvider} from "@/context/settings";
 import {TCGMotionProvider} from "@/context/TCGMotion";
 import {AuthProvider, useAuth} from "@/context/auth";
-import {useNavigationTheme} from "@/constants/navigationTheme";
+import {useGameDetailsOptions, useNavigationTheme} from "@/constants/navigationTheme";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import "@/utils/i18n";
 
@@ -30,13 +31,14 @@ const fixedSheet = {
 
 function AppContent() {
     const {phase, loggedIn} = useAuth();
-    const {localModeEnabled, activeSource, switchingToCloud, changingSource} = useLocalMode();
+    const {localModeEnabled, activeSource, canEditLibrary, switchingToCloud, changingSource} = useLocalMode();
     // Zadrži lokalni prikaz tijekom provjere sesije.
     const showLocal = switchingToCloud && activeSource === "local" && phase === "starting";
     const isLoading = phase === "starting" && !showLocal;
     const canShowTabs = phase === "ready" || phase === "guest" || showLocal;
     const canEdit = canShowTabs && !switchingToCloud && !changingSource;
     const navTheme = useNavigationTheme();
+    const gameOptions = useGameDetailsOptions();
     const {t} = useTranslation();
     const {themeColors} = useTheme();
     const tc = themeColors;
@@ -69,8 +71,7 @@ function AppContent() {
                                       animationDuration: localModeEnabled ? 180 : undefined,
                                   }}/>
                 </Stack.Protected>
-                <Stack.Protected guard={canEdit}>
-                    <Stack.Screen name="(modals)/recap" options={{presentation: "modal", headerShown: false}}/>
+                <Stack.Protected guard={canEdit && canEditLibrary}>
                     <Stack.Screen
                         name="(modals)/modalEditGroups"
                         options={{
@@ -97,6 +98,16 @@ function AppContent() {
                             title: t("screens.addGameTitle"),
                         }}
                     />
+                </Stack.Protected>
+                <Stack.Protected guard={canEdit}>
+                    <Stack.Screen name="game" options={gameOptions}/>
+                    <Stack.Screen name="catalog" options={gameOptions}/>
+                    <Stack.Screen name="gallery" options={{headerShown: false, contentStyle: {backgroundColor: "#000"}}}/>
+                    <Stack.Screen name="(modals)/recap" options={{presentation: "modal", headerShown: false}}/>
+                    <Stack.Screen name="settings/appearance" options={{headerShown: true, title: t("settings.more"), headerBackButtonDisplayMode: "minimal"}}/>
+                    <Stack.Screen name="settings/about" options={{headerShown: true, title: t("about.title"), headerBackButtonDisplayMode: "minimal"}}/>
+                    <Stack.Screen name="settings/privacy" options={{headerShown: true, title: t("register.privacyLink"), headerBackButtonDisplayMode: "minimal"}}/>
+                    <Stack.Screen name="settings/terms" options={{headerShown: true, title: t("about.terms"), headerBackButtonDisplayMode: "minimal"}}/>
                     <Stack.Screen name="settings"
                                   options={{
                                       headerShown: true,
@@ -104,7 +115,7 @@ function AppContent() {
                                       headerBackButtonDisplayMode: "minimal",
                                   }}/>
                 </Stack.Protected>
-                <Stack.Protected guard={canEdit && activeSource === "cloud"}>
+                <Stack.Protected guard={canEdit && !loggedIn && activeSource === "cloud"}>
                     <Stack.Screen
                         name="(modals)/registerModal"
                         options={{
@@ -113,6 +124,8 @@ function AppContent() {
                             title: t("screens.registerTitle"),
                         }}
                     />
+                </Stack.Protected>
+                <Stack.Protected guard={canEdit && activeSource === "cloud"}>
                     <Stack.Screen
                         name="(modals)/onboardingModal"
                         options={{
@@ -153,27 +166,27 @@ function AppContent() {
 
 function RootNavigator() {
     return (
-        <ErrorBoundary>
-            <AuthProvider>
-                <LocalModeProvider>
-                    <UserGamesProvider>
-                        <RecapProvider><AppContent/></RecapProvider>
-                    </UserGamesProvider>
-                </LocalModeProvider>
-            </AuthProvider>
-        </ErrorBoundary>
+        <AuthProvider>
+            <LocalModeProvider>
+                <UserGamesProvider>
+                    <RecapProvider><GalleryProvider><AppContent/></GalleryProvider></RecapProvider>
+                </UserGamesProvider>
+            </LocalModeProvider>
+        </AuthProvider>
     );
 }
 
 
 export default function RootLayout() {
     return (
-        <ThemeProvider>
-            <SettingsProvider>
-                <TCGMotionProvider>
-                    <RootNavigator/>
-                </TCGMotionProvider>
-            </SettingsProvider>
-        </ThemeProvider>
+        <ErrorBoundary>
+            <ThemeProvider>
+                <SettingsProvider>
+                    <TCGMotionProvider>
+                        <RootNavigator/>
+                    </TCGMotionProvider>
+                </SettingsProvider>
+            </ThemeProvider>
+        </ErrorBoundary>
     );
 }

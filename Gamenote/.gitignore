@@ -10,6 +10,7 @@ web-build/
 expo-env.d.ts
 
 # Native
+/build/
 .kotlin/
 *.orig.*
 *.jks
@@ -49,3 +50,5 @@ app-example
 #other
 AGENTS.md
 /AGENTS.md.save
+
+/IMPROVEMENTS.MD

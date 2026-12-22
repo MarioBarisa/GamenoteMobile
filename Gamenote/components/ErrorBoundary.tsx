@@ -1,5 +1,6 @@
 import {Component, PropsWithChildren, ReactNode} from "react";
-import {Text, View} from "react-native";
+import * as SplashScreen from "expo-splash-screen";
+import {Pressable, Text, View} from "react-native";
 import i18n from "@/utils/i18n";
 
 type State = { hasError: boolean };
@@ -11,6 +12,10 @@ export default class ErrorBoundary extends Component<PropsWithChildren, State> {
         return {hasError: true};
     }
 
+    componentDidCatch() {
+        void SplashScreen.hideAsync().catch(() => {});
+    }
+
     render(): ReactNode {
         if (this.state.hasError) {
             return (
@@ -19,6 +24,9 @@ export default class ErrorBoundary extends Component<PropsWithChildren, State> {
                     <Text style={{fontSize: 14, textAlign: "center", color: "gray"}}>
                         {i18n.t("errorBoundary.message")}
                     </Text>
+                    <Pressable accessibilityRole="button" onPress={() => this.setState({hasError: false})}>
+                        <Text style={{padding: 16, color: "#0066CC"}}>{i18n.t("ui.retry")}</Text>
+                    </Pressable>
                 </View>
             );
         }

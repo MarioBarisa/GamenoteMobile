@@ -131,7 +131,7 @@ function mountAuth(context, fixture, source = "cloud") {
             isCloudSourceAvailable: () => source === "cloud",
             useSettings: () => ({localSettingsLoaded: true, activeSource: source}),
         },
-        "@/services/supabaseAuth": load("services/supabaseAuth.ts", {"./supabase": fixture.client}),
+        "@/services/supabaseAuth": load("services/supabaseAuth.ts", {"./supabase": fixture.client, "./authSession": authSession}),
     });
     context.after(() => hooks.forEach(hook => hook.cleanup?.()));
     const render = () => {
@@ -205,10 +205,11 @@ test("The router blocks private deep links and tab mounts until the pending sess
     const Protected = Symbol("Protected");
     const Screen = Symbol("Screen");
     const auth = {phase: "starting", loggedIn: false, user: null};
-    const local = {localModeEnabled: false, activeSource: "cloud"};
+    const local = {localModeEnabled: false, activeSource: "cloud", canEditLibrary: false};
     const style = {background: "white", accent: "blue"};
     const {default: RootLayout, unstable_settings} = load("app/_layout.tsx", {
         "@/context/recap": {RecapProvider: "recap"},
+        "@/context/gallery": {GalleryProvider: "gallery"},
         react: {useEffect() {}, useRef: value => ({current: value})},
         "react/jsx-runtime": {jsx: element, jsxs: element},
         "react-native": {ActivityIndicator: "activity", View: "view"},
@@ -223,14 +224,14 @@ test("The router blocks private deep links and tab mounts until the pending sess
         "@/context/localMode": {LocalModeProvider: "local", useLocalMode: () => local},
         "@/context/TCGMotion": {TCGMotionProvider: "motion"},
         "@/context/auth": {AuthProvider: "auth", useAuth: () => auth},
-        "@/constants/navigationTheme": {useNavigationTheme: () => ({})},
+        "@/constants/navigationTheme": {useNavigationTheme: () => ({}), useGameDetailsOptions: () => ({})},
         "@/components/ErrorBoundary": "boundary",
         "@/utils/i18n": {},
     });
-    const rootNavigator = RootLayout().props.children.props.children.props.children.type;
-    const gamesProvider = rootNavigator().props.children.props.children.props.children;
+    const rootNavigator = RootLayout().props.children.props.children.props.children.props.children.type;
+    const gamesProvider = rootNavigator().props.children.props.children;
     assert.equal(gamesProvider.type, "games");
-    const appContent = gamesProvider.props.children.props.children.type;
+    const appContent = gamesProvider.props.children.props.children.props.children.type;
     assert.equal(appContent().type, "view");
 
     assert.equal(unstable_settings.anchor, "index");
@@ -258,11 +259,22 @@ test("The router blocks private deep links and tab mounts until the pending sess
         assert.equal(routes[1].props.options.presentation, "modal");
     }
     auth.phase = "guest";
-    assert.ok(availableRoutes().some(route => route.props.name === "(tabs)"));
+    const editors = ["addGroupModal", "modalEditGroups", "addGameModal", "modalEdit"];
+    const guestRoutes = availableRoutes().map(route => route.props.name);
+    for (const editor of editors) assert.ok(!guestRoutes.includes("(modals)/" + editor));
+    assert.ok(guestRoutes.includes("settings"));
+    assert.ok(guestRoutes.includes("(modals)/registerModal"));
+    assert.ok(guestRoutes.includes("(tabs)"));
     assert.ok(!availableRoutes().some(route => route.props.name === "(modals)/shareProfileModal"));
     auth.phase = "ready";
     auth.loggedIn = true;
-    assert.ok(availableRoutes().some(route => route.props.name === "(tabs)"));
+    local.canEditLibrary = true;
+    const cloudRoutes = availableRoutes().map(route => route.props.name);
+    assert.ok(!cloudRoutes.includes("(modals)/registerModal"));
+    assert.ok(cloudRoutes.includes("(modals)/onboardingModal"));
+    for (const editor of editors) assert.ok(cloudRoutes.includes("(modals)/" + editor));
+    assert.ok(cloudRoutes.includes("(tabs)"));
+    for (const route of ["game", "catalog", "gallery"]) assert.ok(cloudRoutes.includes(route));
     const shareModal = availableRoutes().find(route => route.props.name === "(modals)/shareProfileModal");
     const totpModal = availableRoutes().find(route => route.props.name === "(modals)/totpSettingsModal");
     assert.equal(shareModal.props.options.headerShown, false);
@@ -270,7 +282,9 @@ test("The router blocks private deep links and tab mounts until the pending sess
     local.localModeEnabled = true;
     local.activeSource = "local";
     auth.phase = "guest";
+    auth.loggedIn = false;
     const localRoutes = availableRoutes().map(route => route.props.name);
+    for (const editor of editors) assert.ok(localRoutes.includes("(modals)/" + editor));
     assert.ok(localRoutes.includes("(tabs)"));
     assert.ok(localRoutes.includes("settings/local-mode"));
     assert.ok(localRoutes.includes("(modals)/localModeOnboarding"));
@@ -278,7 +292,7 @@ test("The router blocks private deep links and tab mounts until the pending sess
     assert.ok(!localRoutes.includes("(modals)/registerModal"));
 });
 
-test("Profile switching keeps the same groups provider around navigation", () => {
+test("Profile switching keeps the groups provider and rejects all guest writes", async () => {
     let activeSource = "cloud";
     const Provider = Symbol("groups context");
     const stack = Symbol("stack");
@@ -298,6 +312,7 @@ test("Profile switching keeps the same groups provider around navigation", () =>
         "@/services/localData": {LOCAL_USER_ID: "local"},
         "@/services/supabase": {},
         "@/services/groupsApi": {},
+        "@/hooks/useUserGames": {useUserGames: () => ({confirmedGames: []})},
     });
 
     for (const [source, id] of [["cloud", "demo"], ["local", "offline"], ["cloud", "demo"]]) {
@@ -306,6 +321,14 @@ test("Profile switching keeps the same groups provider around navigation", () =>
         assert.equal(result.type, Provider);
         assert.equal(result.props.children, stack);
         assert.equal(result.props.value.groups[0].id, id);
+        if (source === "cloud") {
+            const groups = result.props.value;
+            await assert.rejects(groups.addGroup({name: "new"}), /session/);
+            await assert.rejects(groups.updateGroup(id, {name: "changed"}), /session/);
+            await assert.rejects(groups.removeGroup(id), /session/);
+            await assert.rejects(groups.addGameToGroup("0", id), /session/);
+            await assert.rejects(groups.removeGameFromGroup("0", id), /session/);
+        }
     }
 });
 
@@ -723,4 +746,665 @@ test("Sharing covers private, first public username, scope changes, revocation a
     const revoked = await saveShareSettings(session, expanded, "ignored", "none");
     assert.deepEqual(rpcCalls.at(-1), ["save_library_share", {p_username: null, p_scope: "none"}]);
     assert.equal(publicProfileUrl(revoked, "none"), "");
+});
+
+test("Both languages explain the public profile card, detailed statistics and how to revoke access", () => {
+    const hr = require("../translations/hr.json").libraryShare;
+    const en = require("../translations/en.json").libraryShare;
+    assert.match(hr.scopeHint, /profilnu sliku i osnovnu statistiku/);
+    assert.match(en.scopeHint, /profile picture and basic play stats/);
+    for (const labels of [hr, en]) assert.ok(labels.scopeHint.includes(labels.none));
+    assert.equal(hr.statsCategory, "Detaljna statistika");
+    assert.equal(en.statsCategory, "Detailed stats");
+});
+
+test("A public link requires a valid profile and the server must confirm the requested scope", async () => {
+    let response;
+    const request = {
+        select() { return this; },
+        eq() { return this; },
+        maybeSingle: async () => noError(response),
+    };
+    const supabase = {from: () => request, rpc: async () => noError(response)};
+    const {loadShareSettings, saveShareSettings, publicProfileUrl} = load("services/libraryShare.ts", {
+        "./supabase": {supabase, requireSession: async () => {}},
+    });
+    const saved = {username: "player", share_scope: "library"};
+    const session = signedSession();
+    for (const invalid of [{}, {username: "player", share_scope: "unknown"},
+        {username: "player/other", share_scope: "all"}, {username: null, share_scope: "all"}]) {
+        response = invalid;
+        await assert.rejects(loadShareSettings("player"), /loadError/);
+        assert.equal(publicProfileUrl(invalid, invalid.share_scope), "");
+        await assert.rejects(saveShareSettings(session, saved, "", "all"), /saveError/);
+    }
+    response = saved;
+    await assert.rejects(saveShareSettings(session, saved, "", "none"), /saveError/);
+    response = {username: "other", share_scope: "all"};
+    await assert.rejects(saveShareSettings(session, saved, "", "all"), /saveError/);
+    response = {username: null, share_scope: "none"};
+    assert.deepEqual(await saveShareSettings(session, saved, "", "none"), response);
+});
+
+function mountAccountModal(failPreferences = false) {
+    const account = {user: {id: "player", email: "private+test@example.test"}, username: "Player", totpFactors: []};
+    const alerts = [];
+    const elements = [];
+    const states = [];
+    const calls = [];
+    let locked = false;
+    const guard = {
+        begin() {
+            if (locked) return false;
+            locked = true;
+            return true;
+        },
+        unlock() { locked = false; },
+        get saving() { return locked; },
+    };
+    let index = 0;
+    const images = [];
+    const symbols = [];
+    function element(type, props) {
+        elements.push({type, props});
+        if (type === "image") images.push(props);
+        if (type === "symbol") symbols.push(props.name);
+        return {type, props};
+    }
+    const {default: Modal} = load("app/(modals)/manageAccountModal.tsx", {
+        "@/hooks/usePhotoPicker": {usePhotoPicker: () => async () => [{uri: "file:///avatar.jpg"}]},
+        react: {
+            useState(initial) {
+                const slot = index++;
+                return [states[slot] ?? initial, value => { states[slot] = value; }];
+            },
+            useRef: current => ({current}), useEffect() {},
+        },
+        "react/jsx-runtime": {jsx: element, jsxs: element},
+        "react-native": {Pressable: "press", Keyboard: {dismiss() {}},
+            Alert: {alert: (...args) => alerts.push(args)}, StyleSheet: {create: styles => styles}},
+        "expo-router": {Stack: {}, useRouter: () => ({})},
+        "expo-image": {Image: "image"},
+        "expo-symbols": {SymbolView: "symbol"},
+        "react-i18next": {useTranslation: () => ({t: key => key})},
+        "@/hooks/useFormSave": {useFormSave: () => guard},
+        "@/hooks/useLibraryPreference": {clearLibraryPreferences: async id => {
+            calls.push(["preferences", id]);
+            if (failPreferences) {
+                failPreferences = false;
+                throw new Error("storage");
+            }
+        }},
+        "@/context/localMode": {useLocalMode: () => ({
+            pauseMirrorForDeletion(id) {
+                calls.push(["pause", id]);
+                return () => calls.push(["resume", id]);
+            },
+        })},
+        "@/services/recap/notice": {clearCloudRecap: async id => calls.push(["recap", id])},
+        "@/context/auth": {useAuth: () => account},
+        "@/context/theme": {useTheme: () => ({themeColors: {}})},
+        "@/constants/layout": {screenContent: {}},
+        "@/constants/theme": {},
+        "@/components/PasswordInput": {},
+        "@/components/AccountModal": {ModalInput: "input", ModalButton: "button"},
+    });
+    function render(avatarUrl) {
+        index = 0;
+        elements.length = 0;
+        images.length = 0;
+        symbols.length = 0;
+        account.avatarUrl = avatarUrl;
+        Modal();
+        return images.map(image => image.source.uri);
+    }
+    function form() {
+        render();
+        return {
+            open: elements.find(item => item.type === "press" && item.props.children?.[0]?.props?.name === "trash.fill")?.props,
+            input: elements.find(item => item.type === "input")?.props,
+            confirm: elements.find(item => item.type === "button" && item.props.destructive)?.props,
+            cancel: elements.find(item => item.type === "button" && item.props.secondary)?.props,
+        };
+    }
+    return {account, alerts, calls, form, render, images, symbols, elements};
+}
+
+test("Deletion requires DELETE, resets on cancel and retries only failed cleanup", async () => {
+    const {account, alerts, calls, form} = mountAccountModal(true);
+    let requests = 0;
+    account.deleteAccount = async () => {
+        requests++;
+        return {outcome: "deleted"};
+    };
+    form().open.onPress();
+    for (const wrong of ["", "delete", "DELETE "]) {
+        form().input.onChangeText(wrong);
+        assert.equal(form().confirm.disabled, true);
+        await form().confirm.onPress();
+    }
+    assert.equal(requests, 0);
+    form().input.onChangeText("DELETE");
+    form().cancel.onPress();
+    form().open.onPress();
+    assert.equal(form().input.value, "");
+    form().input.onChangeText("DELETE");
+    const confirm = form().confirm;
+    assert.equal(confirm.disabled, false);
+    await Promise.all([confirm.onPress(), confirm.onPress()]);
+    assert.equal(requests, 1);
+    assert.deepEqual(calls, [["pause", "player"], ["preferences", "player"], ["recap", "player"]]);
+    assert.equal(alerts[0][0], "profile.manageAccountDeleteSuccess");
+    assert.equal(alerts[0][1], "profile.deleteCleanup");
+    await alerts[0][2][1].onPress();
+    assert.equal(requests, 1);
+    assert.deepEqual(calls.slice(3), [["preferences", "player"]]);
+    assert.deepEqual(alerts[1], ["profile.manageAccountDeleteSuccess"]);
+});
+
+test("Account errors release the form, protect local data and never display raw errors", async () => {
+    for (const [outcome, message] of [["failed", "profile.deleteFailed"], ["expired", "ui.session"],
+        ["unknown", "profile.deleteUnknown"], ["throw", "profile.deleteUnknown"]]) {
+        const {account, alerts, calls, form} = mountAccountModal();
+        account.deleteAccount = async () => {
+            if (outcome === "throw") throw new Error("sensitive server message");
+            return {outcome};
+        };
+        form().open.onPress();
+        form().input.onChangeText("DELETE");
+        await form().confirm.onPress();
+        assert.equal(form().confirm.busy, false);
+        assert.equal(form().input.value, "");
+        assert.deepEqual(alerts, [[message]]);
+        assert.equal(calls.some(([name]) => name === "preferences" || name === "recap"), false);
+        if (outcome === "failed") assert.deepEqual(calls.at(-1), ["resume", "player"]);
+    }
+});
+
+test("The account deletion notice explains local copies in both languages", () => {
+    for (const {profile} of [require("../translations/hr.json"), require("../translations/en.json")]) {
+        assert.match(profile.manageAccountDeleteConfirmMsg, /DELETE/);
+        assert.match(profile.manageAccountDeleteConfirmMsg, /zrcaljene kopije|mirrored copies/);
+        assert.ok(profile.deleteFailed && profile.deleteUnknown && profile.deleteCleanup);
+    }
+});
+
+test("Account avatar never builds an image request from the email and falls back locally on failure", () => {
+    const {render, images, symbols} = mountAccountModal();
+    for (const empty of [undefined, null, "", "   "]) {
+        assert.deepEqual(render(empty), []);
+        assert.ok(symbols.includes("person.fill"));
+    }
+    const custom = "https://images.example.test/custom.jpg";
+    assert.deepEqual(render(custom), [custom]);
+    images[0].onError();
+    assert.deepEqual(render(custom), []);
+    assert.ok(symbols.includes("person.fill"));
+    assert.deepEqual(render(custom + "?v=2"), [custom + "?v=2"]);
+});
+
+test("Picking an avatar only previews it and cancel restores the profile image", async () => {
+    const {render, account, elements} = mountAccountModal();
+    const url = "https://images.example.test/original.jpg";
+    account.updateAvatar = () => assert.fail("Upload before save");
+    render(url);
+    await elements.find(item => item.props.children?.[1]?.props?.children === "screens.localMode.chooseAvatar").props.onPress();
+    assert.deepEqual(render(url), ["file:///avatar.jpg"]);
+    elements.find(item => item.type === "press" && item.props.children?.props?.children === "common.cancel").props.onPress();
+    assert.deepEqual(render(url), [url]);
+});
+
+test("Avatar upload uses the signed session and never updates a different account", async context => {
+    const session = signedSession();
+    const {client, emit} = authFixture({session});
+    const {updateAvatar} = load("services/supabaseAuth.ts", {"./supabase": client, "./authSession": authSession});
+    const updates = [];
+    client.supabase.auth.updateUser = async attributes => {
+        updates.push(attributes.data.avatar_url);
+        return noError({});
+    };
+    const file = {size: 3, base64: async () => "YWJj"};
+    const url = "https://images.example.test/photo.jpg";
+    const upload = context.mock.method(globalThis, "fetch", async (endpoint, request) => {
+        assert.equal(endpoint, "https://gamenote.eu/.netlify/functions/app-api");
+        assert.equal(request.headers.Authorization, "Bearer " + session.access_token);
+        assert.deepEqual(JSON.parse(request.body), {action: "avatar", image: "YWJj"});
+        return Response.json({url});
+    });
+    await assert.rejects(updateAvatar({...file, size: 4000000}, session), /avatarSize/);
+    await updateAvatar("  " + url + "  ", session);
+    assert.equal(upload.mock.callCount(), 0);
+    assert.equal((await updateAvatar(file, session)).success, true);
+    upload.mock.mockImplementation(async () => {
+        emit("SIGNED_OUT", null);
+        return Response.json({url});
+    });
+    await assert.rejects(updateAvatar(file, session), /session/);
+    assert.deepEqual(updates, [url, url]);
+});
+
+function settingsPage(context, language = "hr", profile = "guest") {
+    const strings = language === "hr" ? require("../translations/hr.json") : require("../translations/en.json");
+    const t = key => key.split(".").reduce((value, part) => value[part], strings);
+    const alerts = [];
+    const cleanups = [];
+    const unmount = () => cleanups.splice(0).forEach(cleanup => cleanup());
+    context.after(unmount);
+    const elements = [];
+    const element = (type, props) => {
+        elements.push(props);
+        return {type, props};
+    };
+    const mail = {openURL: context.mock.fn(async () => true)};
+    const clipboard = {setStringAsync: context.mock.fn(async () => true)};
+    const push = context.mock.fn();
+    const imports = {
+        react: {
+            useState: initial => [initial, () => {}],
+            useRef: current => ({current}),
+            useEffect(effect) {
+                const cleanup = effect();
+                if (cleanup) cleanups.push(cleanup);
+            },
+        },
+        "react/jsx-runtime": {jsx: element, jsxs: element},
+        "react-native": {
+            StyleSheet: {create: value => value}, Linking: mail,
+            Alert: {alert: (...args) => alerts.push(args)}, AccessibilityInfo: {announceForAccessibility() {}},
+        },
+        "expo-clipboard": clipboard, "expo-haptics": {}, "expo-symbols": {},
+        "expo-router": {useRouter: () => ({push})},
+        "react-i18next": {useTranslation: () => ({t})},
+        "@/context/settings": {useSettings: () => ({
+            language, localModeEnabled: profile === "local", activeSource: profile === "local" ? "local" : "cloud",
+        })},
+        "@/context/auth": {useAuth: () => ({loggedIn: profile === "cloud"})},
+        "@/context/theme": {useTheme: () => ({themeColors: {}})},
+        "@/services/localPhotos": {}, "@/components/ScreenViewport": {}, "@/constants/layout": {screenContent: {}},
+        "@/components/AccentColorPicker": {}, "@/components/SelectMenu": {},
+    };
+    const {default: Settings} = load("app/settings.tsx", {
+        ...imports,
+        "@/hooks/useCopy": load("hooks/useCopy.ts", imports),
+    });
+    Settings();
+    function press(key) {
+        const button = elements.find(props => props.accessibilityLabel === t(key));
+        assert.ok(button && !button.disabled, key);
+        return button.onPress();
+    }
+    return {strings, alerts, elements, mail, clipboard, push, press};
+}
+
+for (const [language, title, profile] of [["hr", "Privatnost i kontakt", "guest"], ["en", "Privacy & Contact", "local"]]) {
+    test(`Privacy and developer contact are available in ${language} for ${profile}`, async context => {
+        const page = settingsPage(context, language, profile);
+        assert.ok(page.elements.some(props => props.accessibilityRole === "header" && props.children === title));
+        await page.press("register.privacyLink");
+        assert.deepEqual(page.push.mock.calls[0].arguments, ["/settings/privacy"]);
+        for (const document of [require("../constants/privacy.json"), require("../constants/terms.json")]) {
+            assert.ok(document[language].some(line => line.includes("contact@barisa.me")));
+            assert.ok(document[language].filter(line => line.startsWith("## ")).length >= 12);
+        }
+        const privacy = require("../constants/privacy.json")[language].join(" ");
+        for (const service of ["SQLite", "Keychain", "Twitch", "IGDB", "ImgBB"]) assert.ok(privacy.includes(service));
+        assert.match(privacy, language === "hr" ? /nisu šifrirane/ : /unencrypted/);
+        assert.ok(require("../constants/terms.json")[language].some(line => line.includes("ImgBB")));
+        await page.press("settings.privacySupport.contact");
+        assert.deepEqual(page.mail.openURL.mock.calls[0].arguments, ["mailto:contact@barisa.me"]);
+        assert.equal(page.clipboard.setStringAsync.mock.callCount(), 0);
+        await page.press("settings.privacySupport.copyEmail");
+        assert.deepEqual(page.clipboard.setStringAsync.mock.calls[0].arguments, ["contact@barisa.me"]);
+        assert.deepEqual(page.alerts, []);
+    });
+}
+
+test("Mail failure offers explicit copying and handles an unavailable clipboard", async context => {
+    const page = settingsPage(context, "en", "local");
+    page.mail.openURL.mock.mockImplementation(async () => { throw new Error("no mail"); });
+    await page.press("settings.privacySupport.contact");
+    const [title, address, actions] = page.alerts[0];
+    assert.equal(title, "Contact the developer");
+    assert.equal(address, "contact@barisa.me");
+    assert.equal(page.clipboard.setStringAsync.mock.callCount(), 0);
+    page.clipboard.setStringAsync.mock.mockImplementation(async () => false);
+    await actions.find(action => action.text === "Copy email address").onPress();
+    assert.deepEqual(page.clipboard.setStringAsync.mock.calls[0].arguments, [address]);
+    assert.deepEqual(page.alerts[1], [page.strings.mfa.copyError]);
+});
+
+function deletionRequest(fixture, respond) {
+    const calls = [];
+    fixture.client.supabase.rpc = name => {
+        const call = {name};
+        calls.push(call);
+        return {
+            setHeader(key, value) { call.header = [key, value]; return this; },
+            retry(enabled) { call.retry = enabled; return this; },
+            abortSignal(signal) { return respond(signal); },
+        };
+    };
+    return calls;
+}
+
+test("A confirmed deletion uses the current TOTP session, signs out locally and blocks stale auth events", async context => {
+    const session = signedSession("aal2");
+    const fixture = authFixture({session, factors: [totp("active")]});
+    const calls = deletionRequest(fixture, async () => ({status: 204, ...noError(null)}));
+    const render = mountAuth(context, fixture);
+    fixture.emit("INITIAL_SESSION");
+    await waitForPhase(render, "ready");
+    const {deleteAccount} = render();
+    const [first, second] = await Promise.all([deleteAccount(), deleteAccount()]);
+    assert.equal(first.outcome, "deleted");
+    assert.equal(second.outcome, "failed");
+    assert.deepEqual(calls, [{name: "delete_user_account", header: ["Authorization", "Bearer " + session.access_token], retry: false}]);
+    assert.deepEqual(fixture.calls, [["signOut", {scope: "local"}]]);
+    assert.equal(render().phase, "guest");
+    assert.equal(render().knownCloudUserId, null);
+    fixture.emit("TOKEN_REFRESHED", session);
+    assert.equal(render().session, null);
+    assert.equal(render().phase, "guest");
+    assert.equal((await deleteAccount()).outcome, "failed");
+    assert.equal(calls.length, 1);
+});
+
+test("An expired or uncertain deletion requires fresh authentication and never retries the RPC", async context => {
+    for (const [outcome, respond] of [
+        ["expired", () => ({status: 401, error: {code: "PGRST301"}})],
+        ["unknown", () => { throw new Error("offline"); }],
+        ["unknown", () => ({status: 0, error: {message: "connection lost"}})],
+        ["unknown", () => ({status: 200, ...noError({})})],
+        ["unknown", () => ({status: 502, error: {message: "upstream"}})],
+    ]) {
+        const fixture = authFixture();
+        const calls = deletionRequest(fixture, respond);
+        const render = mountAuth(context, fixture);
+        fixture.emit("INITIAL_SESSION");
+        await waitForPhase(render, "ready");
+        assert.equal((await render().deleteAccount()).outcome, outcome);
+        assert.equal(render().phase, "guest");
+        fixture.setFactors([totp("current")]);
+        fixture.emit("SIGNED_IN", signedSession("aal1", "player", "new-session"));
+        await waitForPhase(render, "mfa");
+        assert.equal(render().loggedIn, false);
+        assert.equal(calls.length, 1);
+    }
+});
+
+test("A rejected deletion keeps the account open and a stale confirmation cannot delete another user", async context => {
+    const fixture = authFixture();
+    let response = {status: 200, ...noError(false)};
+    const calls = deletionRequest(fixture, () => response);
+    const render = mountAuth(context, fixture);
+    fixture.emit("INITIAL_SESSION");
+    await waitForPhase(render, "ready");
+    const {deleteAccount} = render();
+    assert.equal((await deleteAccount()).outcome, "failed");
+    response = {status: 403, error: {message: "denied"}};
+    assert.equal((await deleteAccount()).outcome, "failed");
+    assert.equal(render().loggedIn, true);
+    fixture.emit("SIGNED_IN", signedSession("aal1", "other", "other-session"));
+    await waitForPhase(render, "ready");
+    assert.equal((await deleteAccount()).outcome, "failed");
+    assert.equal(calls.length, 2);
+    assert.deepEqual(fixture.calls, []);
+    assert.equal(render().user.id, "other");
+});
+
+test("Cleanup cannot sign out an account that changed while the deletion was in flight", async context => {
+    const fixture = authFixture();
+    const render = mountAuth(context, fixture);
+    fixture.emit("INITIAL_SESSION");
+    await waitForPhase(render, "ready");
+    deletionRequest(fixture, () => {
+        fixture.emit("SIGNED_IN", signedSession("aal1", "other", "other-session"));
+        return {status: 200, ...noError(true)};
+    });
+    assert.equal((await render().deleteAccount()).outcome, "deleted");
+    await waitForPhase(render, "ready");
+    assert.equal(render().user.id, "other");
+    assert.deepEqual(fixture.calls, []);
+});
+
+test("Failed device sign-out leaves no authorized view and retries only session cleanup", async context => {
+    const fixture = authFixture();
+    const calls = deletionRequest(fixture, () => ({status: 200, ...noError({success: true})}));
+    const auth = fixture.client.supabase.auth;
+    const signOut = auth.signOut;
+    auth.signOut = async () => ({error: new Error("storage")});
+    const render = mountAuth(context, fixture);
+    fixture.emit("INITIAL_SESSION");
+    await waitForPhase(render, "ready");
+    const result = await render().deleteAccount();
+    assert.equal(result.outcome, "deleted");
+    assert.equal(render().phase, "guest");
+    fixture.emit("TOKEN_REFRESHED");
+    assert.equal(render().loggedIn, false);
+    await assert.rejects(result.retrySignOut(), /storage/);
+    auth.signOut = signOut;
+    await result.retrySignOut();
+    assert.equal((await auth.getSession()).data.session, null);
+    assert.equal(calls.length, 1);
+});
+
+test("A deletion timeout aborts the request without making another attempt", async context => {
+    context.mock.timers.enable({apis: ["setTimeout"]});
+    const fixture = authFixture();
+    const calls = deletionRequest(fixture, signal => new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("timeout")));
+    }));
+    const auth = load("services/supabaseAuth.ts", {"./supabase": fixture.client, "./authSession": authSession});
+    const result = auth.deleteAccount(signedSession());
+    await Promise.resolve();
+    context.mock.timers.tick(15000);
+    assert.equal(await result, "unknown");
+    assert.equal(calls.length, 1);
+});
+
+test("The installed Supabase client sends one authenticated deletion POST and accepts a void response", async () => {
+    const {createClient} = require("@supabase/supabase-js");
+    const session = signedSession();
+    const requests = [];
+    const supabase = createClient("https://example.invalid", "mock-key", {
+        auth: {persistSession: false, autoRefreshToken: false, detectSessionInUrl: false},
+        global: {fetch: async (url, init) => {
+            requests.push([url, init.method, new Headers(init.headers).get("authorization")]);
+            return new Response(null, {status: 204});
+        }},
+    });
+    const auth = load("services/supabaseAuth.ts", {
+        "./supabase": {supabase, requireSession: async () => session},
+        "./authSession": authSession,
+    });
+    assert.equal(await auth.deleteAccount(session), "deleted");
+    assert.deepEqual(requests, [["https://example.invalid/rest/v1/rpc/delete_user_account", "POST", "Bearer " + session.access_token]]);
+});
+
+test("Odjava potvrđuje uklanjanje sesije samo na ovom uređaju", async () => {
+    const {client, calls} = authFixture();
+    const api = load("services/supabaseAuth.ts", {"./supabase": client, "./authSession": authSession});
+    const auth = client.supabase.auth;
+    const logout = auth.signOut;
+    auth.signOut = async () => ({error: {code: "network"}});
+    assert.equal((await api.signOut()).success, false);
+    auth.signOut = async () => noError({});
+    assert.equal((await api.signOut()).success, false);
+    auth.signOut = logout;
+    assert.equal((await api.signOut()).success, true);
+    assert.deepEqual(calls, [["signOut", {scope: "local"}]]);
+});
+
+test("Registracija prijavljuje gosta izravno kroz Supabase sesiju", async context => {
+    const fixture = authFixture();
+    const render = mountAuth(context, fixture);
+    fixture.emit("INITIAL_SESSION", null);
+    assert.equal(render().phase, "guest");
+    const session = signedSession();
+    fixture.client.supabase.auth.signUp = async params => {
+        assert.deepEqual(params, {email: session.user.email, password: "Password1", options: {data: {name: "Player"}}});
+        fixture.emit("SIGNED_IN", session);
+        return noError({session, user: session.user});
+    };
+    assert.deepEqual(await render().signUp(session.user.email, "Password1", "Player"), {success: true});
+    await waitForPhase(render, "ready");
+    assert.equal(render().loggedIn, true);
+    assert.deepEqual(render().session, session);
+});
+
+test("Registracija bez sesije i zauzeta adresa ne prikazuju uspjeh", async () => {
+    const auth = {};
+    const api = load("services/supabaseAuth.ts", {"./supabase": {supabase: {auth}}, "./authSession": authSession});
+    const submit = () => api.signUp("demo@example.test", "abc", "demo");
+    auth.signUp = async () => noError({session: null});
+    const failure = {success: false, error: "accountErrors.registration"};
+    assert.deepEqual(await submit(), failure);
+    for (const code of ["user_already_exists", "email_exists"]) {
+        auth.signUp = async () => ({error: {code}});
+        assert.deepEqual(await submit(), failure);
+    }
+    auth.signUp = async () => ({error: {code: "over_request_rate_limit"}});
+    assert.equal((await submit()).error, "accountErrors.rateLimit");
+    auth.signUp = async () => ({error: {code: "weak_password"}});
+    assert.equal((await submit()).error, "register.passwordLength");
+    auth.signInWithPassword = async () => ({error: {code: "invalid_credentials"}});
+    assert.equal((await api.signIn("a", "b")).error, "accountErrors.credentials");
+});
+
+test("Velika MFA sesija preživljava migraciju, prekid zapisa i restart", async () => {
+    const key = "sb-demo-auth-token";
+    const original = JSON.stringify({user: {name: "Šime🎮".repeat(900)}, factors: [totp("phone")]});
+    const storage = new Map([[key, original]]);
+    const secure = new Map();
+    let failDelete = false;
+    let reads = 0;
+    let failAfterCommit = false;
+    let fail = true;
+    /** @returns {typeof import("../services/sessionStorage").sessionStorage} */
+    const open = () => load("services/sessionStorage.ts", {
+        "@react-native-async-storage/async-storage": {__esModule: true, default: {
+            getItem: async name => storage.get(name) ?? null,
+            setItem: async (name, value) => {
+                storage.set(name, value);
+                if (name === key && failAfterCommit) throw Error("interrupted");
+            },
+            removeItem: async name => storage.delete(name),
+        }},
+        "expo-secure-store": {
+            getItemAsync: async name => { reads++; return secure.get(name) ?? null; },
+            setItemAsync: async (name, value) => {
+                if (fail && name.endsWith(".2")) throw Error("keychain");
+                assert.ok(Buffer.byteLength(value) < 2048);
+                secure.set(name, value);
+            },
+            deleteItemAsync: async name => {
+                if (failDelete) throw Error("keychain delete");
+                secure.delete(name);
+            },
+        },
+    }).sessionStorage;
+    await assert.rejects(open().getItem(key), /keychain/);
+    assert.equal(storage.get(key), original);
+    assert.equal(secure.size, 0);
+    fail = false;
+    assert.equal(await open().getItem(key), original);
+    const concurrent = open();
+    const before = reads;
+    const values = await Promise.all([concurrent.getItem(key), concurrent.getItem(key), concurrent.getItem(key)]);
+    assert.deepEqual(values, [original, original, original]);
+    assert.equal(reads - before, secure.size);
+    const pending = concurrent.getItem(key);
+    const writing = concurrent.setItem(key, "after");
+    const updated = concurrent.getItem(key);
+    const removing = concurrent.removeItem(key);
+    const removed = concurrent.getItem(key);
+    assert.deepEqual(await Promise.all([pending, writing, updated, removing, removed]),
+        [original, undefined, "after", undefined, null]);
+    await concurrent.setItem(key, original);
+    assert.match(storage.get(key), /^keychain\.v1\./);
+    fail = true;
+    await assert.rejects(open().setItem(key, "x".repeat(3000)), /keychain/);
+    assert.equal(await open().getItem(key), original);
+    fail = false;
+    failDelete = true;
+    await open().setItem(key, "committed");
+    assert.equal(await open().getItem(key), "committed");
+    assert.ok(secure.size > 1);
+    failDelete = false;
+    assert.equal(await open().getItem(key), "committed");
+    assert.equal(secure.size, 1);
+    const session = open();
+    await Promise.all([session.setItem(key, "new"), session.setItem(key, "latest")]);
+    assert.equal(await open().getItem(key), "latest");
+    failAfterCommit = true;
+    await assert.rejects(session.setItem(key, "switched"), /interrupted/);
+    failAfterCommit = false;
+    assert.equal(await open().getItem(key), "switched");
+    assert.equal(secure.size, 1);
+    failDelete = true;
+    await session.setItem(key, original);
+    failDelete = false;
+    await open().removeItem(key);
+    assert.equal(await open().getItem(key), null);
+    assert.equal(secure.size, 0);
+
+    fail = true;
+    for (const previous of [null, original, "saved"]) {
+        failDelete = true;
+        if (previous === original) storage.set(key, original);
+        if (previous === "saved") await open().setItem(key, previous);
+        const write = previous === original ? open().getItem(key) : open().setItem(key, original);
+        await assert.rejects(write, /keychain/);
+        assert.ok(secure.size >= 2);
+        await assert.rejects(open().removeItem(key), /keychain delete/);
+        if (previous === "saved") assert.equal(await open().getItem(key), previous);
+        failDelete = false;
+        await open().removeItem(key);
+        assert.equal(secure.size, 0);
+        assert.equal(storage.size, 0);
+    }
+});
+
+test("TOTP odbija vanjske resurse i CSS iz QR ulaza", () => {
+    const {totpQrMarkup} = load("utils/totpCode.ts");
+    assert.equal(totpQrMarkup('<svg><image href="https://example.test/"/></svg>'), "");
+    assert.equal(totpQrMarkup("<svg><style>rect{fill:red}</style></svg>"), "");
+    assert.match(totpQrMarkup('<svg><path d="M1 1"/></svg>'), /path/);
+});
+
+test("Brisanje tijekom prvog dohvata grupa ne vraća uklonjene retke", async () => {
+    let state;
+    let known;
+    const pending = Promise.withResolvers();
+    const {GroupsProvider} = load("context/GroupsContext.tsx", {
+        react: {
+            createContext: () => ({Provider: "groups"}),
+            useRef: current => ({current}),
+            useMemo: callback => callback(),
+            useCallback: callback => callback,
+            useState: initial => {
+                state = initial();
+                return [state, update => { state = update(state); }];
+            },
+            useEffect: effect => effect(),
+        },
+        "react/jsx-runtime": {jsx: (type, props) => ({type, props})},
+        "@/context/localMode": {useLocalMode: () => ({activeSource: "cloud"})},
+        "@/context/auth": {useAuth: () => ({loggedIn: true, session: signedSession()})},
+        "@/constants/PLACEHOLDER_GROUPS.TSX": {}, "@/services/localData": {},
+        "@/services/groupsApi": {
+            listGroups: () => pending.promise,
+            listMemberships: async () => [{id: "old", group_id: "a"}, {id: "gone", group_id: "b"}, {id: "kept", group_id: "b"}],
+            watchGroups: (_, __, hasRow) => { known = hasRow; },
+        },
+        "@/hooks/useUserGames": {useUserGames: () => ({confirmedGames: []})},
+    });
+    GroupsProvider({});
+    assert.equal(known("groups", "a"), false);
+    assert.equal(known("game_groups", "gone"), false);
+    pending.resolve([{id: "a"}, {id: "b"}]);
+    await tick(0);
+    assert.equal(state.error, null);
+    assert.deepEqual(state.groups, [{id: "b"}]);
+    assert.deepEqual(state.gameGroups, [{id: "kept", group_id: "b"}]);
 });

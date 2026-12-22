@@ -40,7 +40,14 @@
     "total": "Ukupno",
     "partialProfile": "Dio promjena profila spremljen je. Provjeri preostala polja.",
     "noSearch": "Nema rezultata u tvojoj kolekciji.",
-    "badName": "Unesi korisničko ime."
+    "badName": "Unesi korisničko ime.",
+    "conflict": "Isto se polje u međuvremenu promijenilo. Ponovno otvori igru i provjeri izmjene.",
+    "forgetIgdb": "Ukloni IGDB vjerodajnice",
+    "checkDatabase": "Provjeri bazu podataka",
+    "backupPrivacy": "Kopija nije šifrirana i može sadržavati privatne bilješke i fotografije. Spremi je na sigurno mjesto.",
+    "space": "Nema dovoljno slobodnog prostora za sigurnosnu kopiju.",
+    "stale": "Osvježavanje nije uspjelo. Prikazani su zadnji dostupni podaci.",
+    "historyError": "Uvoz je uspio, ali povijest pretrage nije obrisana."
   },
   "recap": {
     "title": "Gamenote Recap",
@@ -176,9 +183,9 @@
     "library": "Igre i grupe",
     "all": "Igre, grupe i statistika",
     "username": "Javno korisničko ime",
-    "scopeHint": "Odaberi što osobe s linkom mogu vidjeti.",
+    "scopeHint": "Kad uključiš dijeljenje, svatko s poveznicom može vidjeti tvoje prikazno i korisničko ime, profilnu sliku i osnovnu statistiku igranja. Za prestanak dijeljenja odaberi Privatno i spremi promjene.",
     "gamesCategory": "Igre",
-    "statsCategory": "Statistika",
+    "statsCategory": "Detaljna statistika",
     "usernameHint": "Odaberi javno korisničko ime za link. Prikazno ime je zasebno.",
     "invalid": "Upotrijebi 3–30 slova (a–z), znamenki, donjih crta ili spojnica. Počni slovom ili znamenkom.",
     "reserved": "Ovo je korisničko ime rezervirano.",
@@ -207,7 +214,9 @@
     "open": "Otvori sliku {{index}}",
     "close": "Zatvori galeriju",
     "position": "Slika {{index}} od {{count}}",
-    "retry": "Učitavanje slike nije uspjelo. Dodirni za ponovni pokušaj."
+    "retry": "Učitavanje slike nije uspjelo. Dodirni za ponovni pokušaj.",
+    "save": "Spremi sliku",
+    "saveError": "Sliku nije moguće spremiti."
   },
   "tabs": {
     "home": "Početna",
@@ -228,8 +237,8 @@
       "avatarImportError": "Preuzimanje profilne slike nije uspjelo. Fotografiju možeš odabrati u postavkama lokalnog moda.",
       "saveProfile": "Spremi profil",
       "deleteProfile": "Obriši lokalni profil",
-      "deleteProfileConfirmation": "Ime, profilna slika, igre, grupe, platforme, načini praćenja i postavke zrcaljenja trajno će se obrisati s ovog uređaja.",
-      "preferencesError": "Profil je obrisan, ali nije moguće očistiti postavke biblioteke.",
+      "deleteProfileConfirmation": "S uređaja će se trajno ukloniti lokalni profil, fotografije, igre, grupe, platforme, pratitelji, postavke zrcaljenja i IGDB vjerodajnice.",
+      "preferencesError": "Profil je obrisan. Provjeri postavke i ukloni preostale IGDB vjerodajnice.",
       "deleteProfileError": "Brisanje lokalnog profila nije uspjelo. Pokušaj ponovno.",
       "editProfile": "Uredi lokalni profil",
       "localProfile": "Lokalni profil",
@@ -320,6 +329,8 @@
     "manageAccountTitle": "Upravljaj računom"
   },
   "home": {
+    "sample": "Ovo je ogledni Gamenote. Za spremanje svojih igara otvori lokalni Gamenote ili se prijavi.",
+    "openProfile": "Otvori profil",
     "totalGames": "Ukupno igara",
     "playtime": "Vrijeme igranja",
     "completedGames": "Završene igre",
@@ -327,14 +338,12 @@
     "allPlayed": "Nemaš niti jednu pauziranu ili backlog igru. Bravo!"
   },
   "favorites": {
-    "filterPlaying": "Igram",
-    "filterPaused": "Pauza",
     "allGames": "Sve igre",
     "sortLabel": "Sortiraj igre"
   },
   "search": {
     "placeholderMyGames": "Pretraži moje igre",
-    "placeholderDB": "Pretraži RAWG",
+    "placeholderDB": "Pretraži IGDB",
     "title": "Pretraži Gamenote",
     "filterA11y": "Promijeni izvor pretrage",
     "filterTitle": "Tvoji Gamenote",
@@ -345,7 +354,8 @@
     "rawgSearching": "Tražim...",
     "loginRequired": "Prijavi se da bi pretražio Gamenote bazu.",
     "inLibrary": "U kolekciji",
-    "viewInLibrary": "Igra već dodana u Gamenote"
+    "viewInLibrary": "Igra već dodana u Gamenote",
+    "hint": "Za pretragu IGDB-a dodirni oznaku gore desno."
   },
   "profile": {
     "confirmPasswordChangeTitle": "Potvrdi promjenu lozinke",
@@ -382,9 +392,9 @@
     "achGotyDesc": "Odigrano 10+ igara s MAX ocjenom",
     "manageAccountA11y": "Upravljaj računom",
     "manageAccount": "Upravljaj računom",
-    "logoutA11y": "Odjavi se",
-    "logout": "Odjavi se.",
-    "logoutSuccess": "Uspješno si se odjavio.",
+    "logoutA11y": "Odjavi se s ovog uređaja",
+    "logout": "Odjavi se",
+    "logoutSuccess": "Odjavljen si s ovog uređaja.",
     "demoBanner": "Prijavi se za sinkronizaciju igara s webom.",
     "demoPrompt": "Napravi Gamenote profil ili se prijavi",
     "loginA11y": "Prijavi se",
@@ -403,14 +413,17 @@
     "manageAccountPasswordConfirmLabel": "Potvrdi lozinku",
     "manageAccountPasswordSaved": "Lozinka ažurirana!",
     "manageAccountDeleteLabel": "Izbriši račun",
-    "manageAccountDeleteConfirmTitle": "Jesi li siguran?",
-    "manageAccountDeleteConfirmMsg": "Ova radnja je trajna i ne može se poništiti. Svi tvoji podaci bit će izbrisani.",
+    "manageAccountDeleteConfirmMsg": "Trajno ćeš izbrisati svoj Gamenote račun i podatke povezane s njim. Lokalni Gamenote i zrcaljene kopije ostaju na ovom uređaju. Za potvrdu upiši DELETE.",
+    "deleteFailed": "Račun nije izbrisan. Pokušaj ponovno.",
+    "deleteUnknown": "Nismo mogli potvrditi brisanje računa. Prije novog pokušaja provjeri možeš li se prijaviti.",
+    "deleteCleanup": "Neke podatke računa nije bilo moguće ukloniti s ovog uređaja. Pokušaj ponovno dovršiti čišćenje.",
     "manageAccountDeleteSuccess": "Račun izbrisan.",
     "manageAccountAvatarUrlLabel": "URL profilne slike",
     "manageAccountAvatarUrlPlaceholder": "Zalijepi URL slike ovdje",
     "manageAccountAvatarSaved": "Profilna slika ažurirana!"
   },
   "groups": {
+    "loadError": "Dohvat grupa nije uspio.",
     "title": "Grupe",
     "addA11y": "Dodaj novu grupu",
     "empty": "Nemaš još niti jednu grupu.",
@@ -451,7 +464,6 @@
     "emailInvalid": "Unesite ispravan email",
     "passwordRequired": "Lozinka je obavezna",
     "passwordLength": "Lozinka mora biti minimalno 8 znakova,\ns brojem ili miješanjem velikih i malih slova",
-    "emailAlreadyExists": "Račun s ovom e-poštom već postoji.",
     "confirmRequired": "Potvrda lozinke je obavezna",
     "passwordsMismatch": "Lozinke se ne poklapaju",
     "errorTitle": "Registracija neuspješna",
@@ -468,11 +480,12 @@
     "confirmLabel": "Potvrdi lozinku:",
     "confirmPlaceholder": "Ponovi lozinku",
     "termsPrefix": "Prihvaćam",
-    "termsLink": "uvjete korištenja Gamenote-a",
+    "termsLink": "uvjete",
     "tosRequired": "Morate prihvatiti uvjete korištenja.",
-    "tosA11y": "Prihvati uvjete korištenja",
-    "privacyPrefix": "Pročitajte",
-    "privacyLink": "Pravila privatnosti"
+    "tosA11y": "Prihvaćam uvjete i pravila privatnosti.",
+    "privacyLink": "Pravila privatnosti",
+    "andLink": "i",
+    "privacyInline": "pravila privatnosti"
   },
   "editGame": {
     "errorTitle": "Greška",
@@ -578,13 +591,22 @@
     "groupsSection": "Grupe",
     "progressLabel": "Progress",
     "noPrequel": "Nema prequel",
-    "noSequel": "Nema sequel"
+    "noSequel": "Nema sequel",
+    "earlier": "Ranije",
+    "later": "Kasnije"
   },
   "errorBoundary": {
     "title": "Nešto je pošlo po krivu",
-    "message": "Pokušaj ponovno otvoriti aplikaciju."
+    "message": "Pokušaj ponovno. Ako se problem ponovi, ponovno pokreni aplikaciju."
   },
   "settings": {
+    "privacySupport": {
+      "title": "Privatnost i kontakt",
+      "privacyDesc": "Saznaj kako Gamenote obrađuje i štiti tvoje podatke.",
+      "contact": "Kontaktiraj developera",
+      "copyEmail": "Kopiraj e-mail adresu",
+      "openError": "Stranicu nije moguće otvoriti. Provjeri internetsku vezu i pokušaj ponovno."
+    },
     "localMode": {
       "title": "Lokalni mod",
       "enable": "Omogući lokalni mod",
@@ -597,6 +619,7 @@
     "iosDefault": "Korist iOS default",
     "iosDefaultDesc": "Gamenote koristi iOS default temu.",
     "compactCards": "Compact GameCard prikaz",
+    "showGroupSearch": "Prikaži tražilicu u grupama",
     "compactCardsDesc": "Prikaži 2 igre po retku (manje kartice).",
     "tcgFoil": "TCG Foil Effect",
     "tcgFoilDesc": "Folija prati nagib telefona. Više efekata može usporiti aplikaciju.",
@@ -611,6 +634,24 @@
     "accentColor": "Boja naglaska",
     "accentColorDesc": "Odaberi boju naglaska aplikacije.",
     "accentDefault": "Zadano",
-    "accentCustom": "Prilagođena boja"
+    "accentCustom": "Prilagođena boja",
+    "more": "Više opcija izgleda",
+    "collapseDetails": "Sažmi detalje igre pri otvaranju",
+    "genreText": "Žanrovi kao tekst"
+  },
+  "accountErrors": {
+    "credentials": "E-mail ili lozinka nisu ispravni.",
+    "rateLimit": "Previše pokušaja. Pokušaj ponovno kasnije.",
+    "logout": "Odjava s ovog uređaja nije potvrđena. Provjeri vezu i pokušaj ponovno.",
+    "registration": "Pokušaj ponovno. Ako već imaš račun, prijavi se."
+  },
+  "about": {
+    "title": "O aplikaciji",
+    "developer": "Developer",
+    "version": "Verzija",
+    "build": "Build",
+    "terms": "Uvjeti korištenja",
+    "rights": "Prava na sadržaj",
+    "notice": "Gamenote ne polaže prava na slike i druge sadržaje igara, uključujući one koje dodaš. Pripadaju izvornim autorima i nositeljima prava. Gamenote ih koristi isključivo za praćenje tvojih igara."
   }
 }

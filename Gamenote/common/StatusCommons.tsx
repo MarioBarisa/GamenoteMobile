@@ -1,10 +1,10 @@
 export const STATUS_CONFIG = {
-    playing: {label: "Playing", bg: '#0A84FF', text: '#FFFFFF'},
-    paused: {label: "Paused", bg: '#FF9F0A', text: '#FFFFFF'},
-    completed: {label: "Completed", bg: '#30D158', text: '#FFFFFF'},
-    dropped: {label: "Dropped", bg: '#FF453A', text: '#FFFFFF'},
-    backlog: {label: "Backlog", bg: '#b364da', text: '#FFFFFF'},
-    wishlist: {label: "Wishlist", bg: '#00ddf1', text: '#FFFFFF'},
+    playing: {label: "Playing", bg: '#0A84FF', text: '#000000'},
+    paused: {label: "Paused", bg: '#FF9F0A', text: '#000000'},
+    completed: {label: "Completed", bg: '#30D158', text: '#000000'},
+    dropped: {label: "Dropped", bg: '#FF453A', text: '#000000'},
+    backlog: {label: "Backlog", bg: '#b364da', text: '#000000'},
+    wishlist: {label: "Wishlist", bg: '#00ddf1', text: '#000000'},
 }
 
 export const STATUS_PLATFORM: Record<string, { label: string; text: string }> = {

@@ -1,23 +1,12 @@
 const assert = require("node:assert/strict");
-const {readFileSync} = require("node:fs");
-const {join} = require("node:path");
 const {test} = require("node:test");
-const ts = require("typescript");
+const load = require("./loadGameModule.cjs");
 
-function load(path, imports) {
-    const source = readFileSync(join(__dirname, "..", path), "utf8");
-    const {outputText} = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS}});
-    const module = {exports: {}};
-    new Function("require", "module", "exports", outputText)(name => {
-        assert.ok(name in imports, `Unexpected import: ${name}`);
-        return imports[name];
-    }, module, module.exports);
-    return module.exports;
-}
-
+/** @type {typeof import("../services/userGameRows")} */
 const rows = load("services/userGameRows.ts", {});
 
 function fixture(context) {
+    /** @type {typeof import("../services/gamesCache")} */
     const store = load("services/gamesCache.ts", {"@/services/userGameRows": rows});
     const user = "user-id";
     const events = new Map();
@@ -39,7 +28,10 @@ function fixture(context) {
                 return {eq(column, id) {
                     assert.equal(column, "user_id");
                     assert.equal(id, user);
-                    return {order(key) {
+                    return {in(key, ids) {
+                        assert.equal(key, "id");
+                        return {abortSignal: signal => new Promise(resolve => queries.push({ids, resolve, signal}))};
+                    }, order(key) {
                         assert.equal(key, "id");
                         return {range(from, to) {
                             assert.equal(to - from, 999);
@@ -261,7 +253,7 @@ test("Optimistic writes roll back individually and a confirmed write ignores its
     const confirmed = row("1", "Saved");
     const saved = store.writeGames(user, update("Saved"), async () => {
         events.get("UPDATE").callback({new: confirmed});
-        return () => [rows.supabaseRowToGame(confirmed)];
+        return {id: "1", apply: () => [rows.supabaseRowToGame(confirmed)]};
     });
     await saved;
     events.get("UPDATE").callback({new: confirmed});
@@ -310,7 +302,7 @@ test("Switching profiles keeps only confirmed games for the returning account an
     reply(queries[0], [row("1", "Saved")]);
     await initial;
     const games = store.getGamesSnapshot(user).games;
-    const write = store.writeGames(user, () => [], async () => () => []);
+    const write = store.writeGames(user, () => [], async () => ({id: "1", apply: () => []}));
     leave(true);
     await assert.rejects(write);
     assert.equal(store.getGamesSnapshot("other"), undefined);
@@ -326,4 +318,115 @@ test("Switching profiles keeps only confirmed games for the returning account an
     leaveAgain(true);
     store.clearPausedLibrary();
     assert.equal(store.getGamesSnapshot(user), undefined);
+});
+
+async function connectedGames(context) {
+    const cache = fixture(context);
+    const {user, queries, events, loadGames, tick, subscribe, setStatus, row, reply} = cache;
+    subscribe();
+    setStatus("SUBSCRIBED");
+    const initial = loadGames();
+    await tick();
+    reply(queries[0], [row("1")]);
+    await initial;
+    const fields = Object.fromEntries(rows.USER_GAME_COLUMNS.split(",").map(key => [key, null]));
+    const emit = (type, game) => events.get(type).callback({new: {...fields, user_id: user, ...game}});
+    return {...cache, emit};
+}
+
+test("Deset poruka provjerava samo izmijenjeni redak, ponovno spajanje cijelu kolekciju", async context => {
+    const {store, user, queries, emit, loadGames, tick, setStatus, row, reply} = await connectedGames(context);
+    for (let i = 1; i <= 10; i++) {
+        emit("UPDATE", row("1", "Game " + i));
+    }
+    await tick();
+    assert.equal(queries.length, 2);
+    assert.deepEqual(queries[1].ids, ["1"]);
+    assert.equal(store.getMirrorGames(user), null);
+    const pending = loadGames();
+    reply(queries[1], [row("1", "Game 10")]);
+    await pending;
+    assert.equal(store.getGamesSnapshot(user).games[0].title, "Game 10");
+    setStatus("CHANNEL_ERROR");
+    setStatus("SUBSCRIBED");
+    const refresh = loadGames();
+    await tick();
+    assert.equal(queries.length, 3);
+    reply(queries[2], [row("1", "Server")]);
+    await refresh;
+    assert.equal(store.getGamesSnapshot(user).games[0].title, "Server");
+});
+
+for (const [action, type, late] of [
+    ["delete", "UPDATE", false], ["edit", "UPDATE", false],
+    ["delete", "UPDATE", true], ["edit", "UPDATE", true], ["delete", "INSERT", true],
+]) {
+    test(`${type} ${late ? "nakon" : "tijekom"} spremanja ne poništava promjenu igre (${action})`, async context => {
+        const {store, user, queries, emit, loadGames, tick, row, reply} = await connectedGames(context);
+        const event = () => emit(type, row("1", "Older"));
+        const saved = action === "edit" ? [row("1", "Latest")] : [];
+        const commit = () => saved.map(rows.supabaseRowToGame);
+        await store.writeGames(user, commit, async () => {
+            if (!late) event();
+            return {id: "1", apply: commit};
+        });
+        if (late) event();
+        await tick();
+        assert.deepEqual(store.getGamesSnapshot(user).confirmed, commit());
+        assert.equal(store.getMirrorGames(user), null);
+        assert.equal(queries.length, 2);
+        const pending = loadGames();
+        reply(queries[1], saved);
+        if (!saved.length) {
+            await tick();
+            reply(queries[2], saved);
+        }
+        await pending;
+        assert.deepEqual(store.getMirrorGames(user), commit());
+        emit("INSERT", row("2"));
+        await tick();
+        const inserted = loadGames();
+        assert.deepEqual(queries.at(-1).ids, ["2"]);
+        reply(queries.at(-1), [row("2")]);
+        await inserted;
+        assert.equal(store.getMirrorGames(user).at(-1).db_id, "2");
+    });
+}
+
+test("Zakašnjeli Realtime nakon REST osvježavanja ne vraća staru igru u zrcalo", async context => {
+    const {store, user, queries, emit, loadGames, tick, row, reply} = await connectedGames(context);
+    const fresh = loadGames({force: true});
+    await tick();
+    reply(queries[1], [row("1", "Newest")]);
+    await fresh;
+    const confirmed = store.getMirrorGames(user);
+    emit("UPDATE", row("1", "Old"));
+    assert.equal(store.getGamesSnapshot(user).games, confirmed);
+    assert.equal(store.getMirrorGames(user), null);
+    const checking = loadGames();
+    await tick();
+    emit("UPDATE", row("1", "Newest"));
+    reply(queries[2], [row("1", "Older")]);
+    await tick();
+    assert.equal(store.getGamesSnapshot(user).games, confirmed);
+    reply(queries[3], [row("1", "Newest")]);
+    await checking;
+    assert.equal(store.getMirrorGames(user), confirmed);
+});
+
+test("Ručno osvježavanje tijekom ciljane provjere čeka cijelu kolekciju", async context => {
+    const {store, user, queries, emit, loadGames, tick, row, reply} = await connectedGames(context);
+    emit("UPDATE", row("1", "Changed"));
+    emit("INSERT", row("2"));
+    await tick();
+    assert.deepEqual(queries[1].ids, ["1", "2"]);
+    const refresh = loadGames({force: true});
+    reply(queries[1], [row("1", "Stale"), row("2")]);
+    await tick();
+    assert.equal(store.getMirrorGames(user), null);
+    assert.equal(store.getGamesSnapshot(user).games.length, 1);
+    assert.equal(queries[2].from, 0);
+    reply(queries[2], [row("1", "Latest"), row("2"), row("3")]);
+    await refresh;
+    assert.deepEqual(store.getMirrorGames(user).map(game => game.title), ["Latest", "2", "3"]);
 });

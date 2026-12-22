@@ -1,31 +1,99 @@
-import type {GameGroup} from '@/common/groups'
+import type {GameGroup, Group} from '@/common/groups'
 import { supabase } from './supabase'
 
-// Minimal groups API wrapper
-// Tables expected:
-// groups(id, user_id, name, type, rating, created_at)
-// game_groups(id, user_id, game_id, group_id)
-
-export async function listGroups(userId: string, signal?: AbortSignal) {
-  const query = supabase.from('groups').select('*').eq('user_id', userId).order('created_at', { ascending: false })
-  const { data, error } = await (signal ? query.abortSignal(signal) : query)
-  if (error) throw error
-  return data || []
-}
-
-export async function listMemberships(userId: string, signal: AbortSignal): Promise<GameGroup[]> {
-  const links: GameGroup[] = []
-  const pageSize = 500
+async function readPages<T extends GameGroup | Group>(table: string, userId: string, signal: AbortSignal) {
+  const rows: T[] = []
+  const ids = new Set<string>()
+  let total: number | undefined
   for (;;) {
     signal.throwIfAborted()
-    const query = supabase.from('game_groups').select('*').eq('user_id', userId).order('id').limit(pageSize)
-    if (links.length) query.gt('id', links[links.length - 1].id)
-    const {data, error} = await query.abortSignal(signal)
+    const query = supabase.from(table).select('*', {count: 'exact'}).eq('user_id', userId).order('id').limit(500)
+    const cursor = rows.at(-1)?.id
+    const {data, error, count} = cursor
+      ? await query.gt('id', cursor).abortSignal(signal)
+      : await query.abortSignal(signal)
+    signal.throwIfAborted()
     if (error) throw error
-    if (!data?.length) return links
-    links.push(...data)
-    if (data.length < pageSize) return links
+    if (!Array.isArray(data) || count === null || !Number.isSafeInteger(count)) throw new Error('incomplete')
+    total ??= count
+    if (rows.length + count !== total || data.length > count || (count && !data.length)) throw new Error('incomplete')
+    for (const row of data) {
+      if (!row?.id || ids.has(row.id) || (cursor && row.id <= cursor) || row.user_id !== userId) throw new Error('incomplete')
+      ids.add(row.id)
+      rows.push(row as T)
+    }
+    if (rows.length === total) return rows
   }
+}
+
+export async function listGroups(userId: string, signal = new AbortController().signal) {
+  const groups = await readPages<Group>('groups', userId, signal)
+  return groups.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+}
+
+export function listMemberships(userId: string, signal: AbortSignal) {
+  return readPages<GameGroup>('game_groups', userId, signal)
+}
+
+export function watchGroups(userId: string, refresh: () => void, hasRow: (table: 'groups' | 'game_groups', id: string) => boolean) {
+  const channel = supabase.channel('groups:' + userId, {
+    config: {postgres_changes_options: {wait: true}},
+  })
+  let timer: ReturnType<typeof setTimeout>
+  let active = true
+  const schedule = () => {
+    if (!active) return
+    clearTimeout(timer)
+    timer = setTimeout(refresh, 250)
+  }
+  for (const table of ['groups', 'game_groups'] as const) {
+    const filter = 'user_id=eq.' + userId
+    channel.on('postgres_changes', {schema: 'public', event: 'INSERT', table, filter}, schedule)
+    channel.on('postgres_changes', {schema: 'public', event: 'UPDATE', table, filter}, schedule)
+    channel.on('postgres_changes', {schema: 'public', event: 'DELETE', table}, ({old}) => {
+      if (!active || !old?.id) return
+      // DELETE često vraća samo primarni ključ.
+      if (old.user_id ? old.user_id === userId : hasRow(table, old.id)) schedule()
+    })
+  }
+  channel.subscribe(status => {
+    if (status === 'SUBSCRIBED') schedule()
+  })
+  return () => {
+    active = false
+    clearTimeout(timer)
+    void supabase.removeChannel(channel)
+  }
+}
+
+export type MembershipField = 'game_id' | 'group_id'
+
+export async function saveMemberships(userId: string, field: MembershipField, id: string, values: string[], add: boolean) {
+  const ids = [...new Set(values)]
+  if (!id || ids.some(value => !value)) throw new Error('missingId')
+  if (!ids.length) return []
+  const other = field === 'game_id' ? 'group_id' : 'game_id'
+  if (!add) {
+    const {error} = await supabase.from('game_groups').delete().eq('user_id', userId).eq(field, id).in(other, ids)
+    if (error) throw error
+    return []
+  }
+  const links = ids.map(value => ({user_id: userId, [field]: id, [other]: value}))
+  const {data, error} = await supabase.from('game_groups').insert(links).select()
+  if (error?.code === '23505') {
+    // Prekid veze nakon uspješnog spremanja.
+    const existing = await supabase.from('game_groups').select().eq('user_id', userId).eq(field, id).in(other, ids)
+    if (existing.error) throw existing.error
+    const saved: GameGroup[] = existing.data
+    const found = new Set(saved.map(link => link[other]))
+    const missing = ids.filter(value => !found.has(value))
+    if (missing.length === ids.length) throw error
+    const remaining: GameGroup[] = await saveMemberships(userId, field, id, missing, true)
+    return [...saved, ...remaining]
+  }
+  if (error) throw error
+  if (data.length !== ids.length) throw new Error('incomplete')
+  return data as GameGroup[]
 }
 
 export async function getGroup(groupId: string, userId: string) {

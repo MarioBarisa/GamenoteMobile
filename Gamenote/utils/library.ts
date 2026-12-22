@@ -15,9 +15,13 @@ export function sortedGames(games: Game[], sort: SortKey, language: string) {
         if (sort === "rating" || sort === "lowest") return game.rating && game.rating <= 5 && game.rating >= 1 ? game.rating : NaN;
         return game.play_time ?? NaN;
     }
+    const values = new Map<Game, number>();
+    if (sort !== "az" && sort !== "za") {
+        for (const game of games) values.set(game, number(game));
+    }
     return [...games].sort((a, b) => {
         if (sort !== "az" && sort !== "za") {
-            const x = number(a), y = number(b);
+            const x = values.get(a)!, y = values.get(b)!;
             if (Number.isFinite(x) !== Number.isFinite(y)) return Number.isFinite(x) ? -1 : 1;
             if (x !== y && Number.isFinite(x)) return ascending ? x - y : y - x;
         }

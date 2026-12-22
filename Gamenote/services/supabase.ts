@@ -1,7 +1,7 @@
 import { createClient, type Session } from '@supabase/supabase-js'
 import {isCloudSourceAvailable} from '@/context/settings'
 import { sameSession } from './authSession'
-import AsyncStorage from '@react-native-async-storage/async-storage'
+import {sessionStorage} from './sessionStorage'
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '@/constants/env'
 
 const cloudFetch: typeof fetch = (input, init) => {
@@ -13,7 +13,7 @@ function createCloudClient() {
   return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     global: {fetch: cloudFetch},
     auth: {
-      storage: AsyncStorage,
+      storage: sessionStorage,
       autoRefreshToken: true,
       persistSession: true,
       detectSessionInUrl: false,

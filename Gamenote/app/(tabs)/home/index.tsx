@@ -1,16 +1,16 @@
-import GameContextMenu, {type MenuAnchor} from "@/components/GameContextMenu";
+import GameContextMenu from "@/components/GameContextMenu";
 import {RecapEntry} from "@/components/recap/Entry";
 import {useLocalPoster} from "@/hooks/useLocalScreenshots";
 import {useGamePresentation} from "@/context/localMode";
 import {Image} from "expo-image";
 import {useVerticalBarEdgeIOS} from "expo-status-bar";
-import {type ViewInstance, Alert, Platform, Pressable, RefreshControl, StyleSheet, Text, View, useWindowDimensions} from "react-native";
+import {Platform, Pressable, RefreshControl, StyleSheet, Text, View, useWindowDimensions} from "react-native";
 import {useTheme} from "@/context/theme";
 import GameLibraryList from "@/components/GameLibraryList";
 import {useSettings} from "@/context/settings";
-import {useCallback, useRef, useMemo, useState} from "react";
+import {useCallback, useMemo, useState} from "react";
 import {useUserGames} from "@/hooks/useUserGames";
-import * as Haptics from "expo-haptics";
+import {useImpact} from "@/hooks/useImpact";
 import {SymbolView} from "expo-symbols";
 import {STATUS_CONFIG} from "@/common/StatusCommons";
 import {router} from "expo-router";
@@ -22,13 +22,14 @@ const ADAPTIVE_CARD_PADDING = 12;
 
 // noinspection JSUnusedGlobalSymbols
 export default function HomeIndex() {
+    const impact = useImpact();
     const {t: tr, i18n} = useTranslation();
     const {themeColors: t} = useTheme();
     const {width, height} = useWindowDimensions();
     const verticalBarEdge = useVerticalBarEdgeIOS();
     const hasVerticalBar = verticalBarEdge === "leading" || verticalBarEdge === "trailing";
     const adaptivePoster = Platform.OS === "ios" && (Platform.isPad || hasVerticalBar || Math.min(width, height) >= 600);
-    const {isLocal, imageUrl} = useGamePresentation();
+    const {isLocal, canEditLibrary, imageUrl} = useGamePresentation();
     const {compactCards} = useSettings();
     const {games, deleteGame, refresh, isLoading, error} = useUserGames();
     const [refreshing, setRefreshing] = useState(false);
@@ -37,21 +38,18 @@ export default function HomeIndex() {
 
     // Odvojeno stanje za pull-to-refresh
     const onRefresh = useCallback(async () => {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        impact("light");
         setRefreshing(true);
         try {
             await refresh();
         } finally {
             setRefreshing(false);
         }
-    }, [refresh]);
+    }, [refresh, impact]);
 
     // Duhovi samo na prvom učitavanju
     const showGhost = isLoading && games.length === 0;
 
-    const posterRef = useRef<ViewInstance>(null);
-    const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
-    const [menu, setMenu] = useState(false);
     const library = (destination: string) => router.navigate({pathname: "/favorites", params: {destination, visit: String(Date.now())}});
     const {playtime, finishedGames, gameNumber, jumpBackGames, playingGames} = useMemo(() => {
         let playtime = 0;
@@ -70,6 +68,7 @@ export default function HomeIndex() {
         return {playtime, finishedGames, gameNumber, jumpBackGames, playingGames};
     }, [games]);
     const jumpBackGame = jumpBackGames.length ? jumpBackGames[gameNumber % jumpBackGames.length] : null;
+    const canEditJumpBack = canEditLibrary && !!jumpBackGame?.db_id;
     const posterUri = useLocalPoster(isLocal ? jumpBackGame : null) ?? imageUrl(jumpBackGame?.image_url);
     const posterAspectRatio = poster && poster.uri === posterUri ? poster.aspectRatio : 3 / 4;
     const posterWidth = Math.min(Math.max(0, cardWidth - ADAPTIVE_CARD_PADDING * 2),
@@ -77,24 +76,11 @@ export default function HomeIndex() {
     const posterStyle = adaptivePoster ? {width: posterWidth, height: posterWidth / posterAspectRatio} : styles.standardPoster;
     const onDelete = useCallback((id: string) => deleteGame(id), [deleteGame]);
 
-    const openDetails = () => {
-    if (!jumpBackGame) return;
-
-    router.push({
-        pathname: "/home/details",
-        params: {game: JSON.stringify(jumpBackGame)},
-    });
-};
-
-      const handlePress = () => {
-      if (Platform.OS === "ios") {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      }
-      router.push({
-          pathname: '/(modals)/modalEdit',
-          params: {game: JSON.stringify(jumpBackGame)},
-      })
-  }
+    function handlePress() {
+        if (!jumpBackGame?.db_id) return;
+        impact("medium");
+        router.push({pathname: "/(modals)/modalEdit", params: {game: JSON.stringify({db_id: jumpBackGame.db_id})}});
+    }
 
     return (
         <GameLibraryList tab="home"
@@ -104,6 +90,15 @@ export default function HomeIndex() {
             showSkeleton={showGhost}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.accent} />}
             ListHeaderComponent={<>
+                {!canEditLibrary && (
+                    <View style={{backgroundColor: t.backgroundModal, borderRadius: 12, marginBottom: 12, padding: 16, paddingBottom: 4}}>
+                        <Text style={{color: t.text, fontSize: 16}}>{tr("home.sample")}</Text>
+                        <Pressable accessibilityRole="button" onPress={() => router.navigate("/profile")}
+                                   style={{minHeight: 44, justifyContent: "center"}}>
+                            <Text style={{color: t.accent, fontSize: 16, fontWeight: "600"}}>{tr("home.openProfile")}</Text>
+                        </Pressable>
+                    </View>
+                )}
                 <RecapEntry home/>
                 <View
                     style={{
@@ -156,7 +151,7 @@ export default function HomeIndex() {
                         </Text>
                     </Pressable>
                 </View>
-                {!showGhost && !playingGames.length && (!games.length || jumpBackGames.some(g => g.status === "backlog")) &&
+                {canEditLibrary && !showGhost && !playingGames.length && (!games.length || jumpBackGames.some(g => g.status === "backlog")) &&
                     <Pressable accessibilityRole="button" style={{alignItems: "center", padding: 14}} onPress={() => {
                         if (games.length) library("backlog");
                         else if (error) void onRefresh();
@@ -171,66 +166,51 @@ export default function HomeIndex() {
                         adaptivePoster && posterUri ? styles.adaptiveJumpBackWithPoster : null, {backgroundColor: t.backgroundModal}]}
                           onLayout={adaptivePoster && posterUri ? event => setCardWidth(event.nativeEvent.layout.width) : undefined}>
                         <Text style={[styles.title, {color: "#F43098"}]}>Jump back in!</Text>
-                        {anchor && <GameContextMenu anchor={anchor} visible={menu} imageUri={posterUri}
-                            onClose={() => setMenu(false)} onDismiss={() => setAnchor(null)} onEdit={handlePress}
-                            onDelete={() => Alert.alert(tr("gameCard.deleteTitle"), tr("gameCard.deleteMessage", {title: jumpBackGame.title}), [
-                                {text: tr("common.cancel"), style: "cancel"},
-                                {text: tr("common.delete"), style: "destructive", onPress: () => void deleteGame(jumpBackGame.db_id ?? jumpBackGame.game_id)
-                                    .catch(() => Alert.alert(tr("gameCard.deleteErrorMessage")))},
-                            ])}/>}
-                        <Pressable onPress={openDetails} onLongPress={e => {
-                            const {pageX, pageY} = e.nativeEvent;
-                            setAnchor({x: pageX - 70, y: pageY - 80, width: 140, height: 160});
-                            setMenu(true);
-                        }}>
-                            <Text style={[styles.gameTitle, {color: t.text}]}>
-                                {jumpBackGame.title}
-                            </Text>
-                        </Pressable>
-
-                        <View
-                            style={{
-                                flexDirection: "row",
-                                gap: 12,
-                                alignItems: "center",
-                                justifyContent: "center",
-                            }}
-                        >
-                            {jumpBackGame.status ? (
-                                <Text style={[styles.gameInfo, {color: t.secondaryText}]}>
-                                    {STATUS_CONFIG[jumpBackGame.status].label}
+                        <GameContextMenu game={jumpBackGame} tab="home" imageUri={posterUri} onDelete={onDelete}>
+                            <View style={{gap: 12}}>
+                                <Text style={[styles.gameTitle, {color: t.text}]}>
+                                    {jumpBackGame.title}
                                 </Text>
-                            ) : null}
+                                <View
+                                    style={{
+                                        flexDirection: "row",
+                                        gap: 12,
+                                        alignItems: "center",
+                                        justifyContent: "center",
+                                    }}
+                                >
+                                    {jumpBackGame.status ? (
+                                        <Text style={[styles.gameInfo, {color: t.secondaryText}]}>
+                                            {STATUS_CONFIG[jumpBackGame.status] && STATUS_CONFIG[jumpBackGame.status].label}
+                                        </Text>
+                                    ) : null}
 
-                            {jumpBackGame.platform ? (
-                                <Text style={[styles.gameInfo, {color: t.secondaryText}]}>
-                                    {jumpBackGame.platform}
-                                </Text>
-                            ) : null}
-                        </View>
+                                    {jumpBackGame.platform ? (
+                                        <Text style={[styles.gameInfo, {color: t.secondaryText}]}>
+                                            {jumpBackGame.platform}
+                                        </Text>
+                                    ) : null}
+                                </View>
 
-                        {posterUri ? (
-                            <Pressable onPress={openDetails} ref={posterRef} onLongPress={() => posterRef.current?.measureInWindow((x, y, width, height) => {
-                                setAnchor({x, y, width, height});
-                                setMenu(true);
-                            })}>
-                            <Image
-                                source={{uri: posterUri}}
-                                style={[styles.image, posterStyle]}
-                                contentFit={adaptivePoster ? "contain" : "cover"}
-                                onLoad={adaptivePoster ? ({source}) => {
-                                    if (source.width > 0 && source.height > 0) {
-                                        setPoster({uri: posterUri, aspectRatio: source.width / source.height});
-                                    }
-                                } : undefined}
-                                cachePolicy={isLocal ? "memory" : "memory-disk"}
-                                transition={{duration: 200, effect: "cross-dissolve"}}
+                                {posterUri ? (
+                                    <Image
+                                        source={{uri: posterUri}}
+                                        style={[styles.image, posterStyle]}
+                                        contentFit={adaptivePoster ? "contain" : "cover"}
+                                        onLoad={adaptivePoster ? ({source}) => {
+                                            if (source.width > 0 && source.height > 0) {
+                                                setPoster({uri: posterUri, aspectRatio: source.width / source.height});
+                                            }
+                                        } : undefined}
+                                        cachePolicy={isLocal ? "memory" : "memory-disk"}
+                                        transition={{duration: 200, effect: "cross-dissolve"}}
 
-                            />
-                            </Pressable>
-                        ) : null}
+                                    />
+                                ) : null}
+                            </View>
+                        </GameContextMenu>
 
-                        <Pressable
+                        {canEditJumpBack && <Pressable
                             onPress={handlePress}
                             style={[styles.saveButton, adaptivePoster && styles.adaptiveSaveButton, {backgroundColor: "#605DFF"}]}
                         >
@@ -244,7 +224,7 @@ export default function HomeIndex() {
                                     tintColor={"#fff"}
                                 />
                             </View>
-                        </Pressable>
+                        </Pressable>}
                     </View>
                 ) : (
                     <View style={[styles.jumpBack, adaptivePoster && styles.adaptiveJumpBack, {backgroundColor: t.backgroundModal}]}>

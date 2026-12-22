@@ -45,7 +45,7 @@ function StatCard({  // reusable za stats
                 tintColor={symbolColor}
             />
             <Text style={[styles.statLabel, {color: t.secondaryText}]}>{label}</Text>
-            <Text style={[styles.statValue, {color: valueColor}]} numberOfLines={1} adjustsFontSizeToFit>
+            <Text style={[styles.statValue, {color: valueColor}]} numberOfLines={wide ? undefined : 1} adjustsFontSizeToFit={!wide} minimumFontScale={0.85}>
                 {value}
             </Text>
         </View>
@@ -67,6 +67,7 @@ export default function FavoritesScreen() {
     const [failedAvatar, setFailedAvatar] = useState<string>();
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
+    const loggingOut = useRef(false);
     const [signingIn, setSigningIn] = useState(false);
     const {games, refresh} = useUserGames();
     const [refreshing, setRefreshing] = useState(false);
@@ -507,13 +508,13 @@ export default function FavoritesScreen() {
                         onPress={() => router.push("/settings/local-mode")}>
                         <SymbolView name="person.crop.circle" size={18} tintColor={t.accent}/>
                         <Text style={{color: t.accent, fontWeight: "600"}}>{tr("screens.localMode.editProfile")}</Text>
-                    </Pressable> : <View style={{flexDirection: "row", gap: 12, justifyContent: "center", flexWrap: "wrap"}}>
+                    </Pressable> : <View style={{flexDirection: "row", gap: 8, justifyContent: "center", alignItems: "center"}}>
 
                         <Pressable
                             accessibilityLabel={tr("profile.manageAccountA11y")}
                             style={({pressed}) => [{
                                 backgroundColor: t.backgroundModal,
-                                margin: 4, padding: 12,
+                                flexShrink: 1, minHeight: 44, paddingHorizontal: 12, paddingVertical: 8,
                                 borderRadius: 32,
                                 flexDirection: "row",
                                 alignItems: "center",
@@ -527,7 +528,7 @@ export default function FavoritesScreen() {
                                 style={{width: 18, height: 18}}
                                 tintColor={t.accent}
                             />
-                            <Text style={{color: t.accent, fontWeight: "600", fontSize: 15}}>
+                            <Text style={{color: t.accent, fontWeight: "600", fontSize: 15, flexShrink: 1, textAlign: "center"}} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.85}>
                                 {tr("profile.manageAccount")}
                             </Text>
                         </Pressable>
@@ -536,7 +537,7 @@ export default function FavoritesScreen() {
                             accessibilityLabel={tr("profile.logoutA11y")}
                             style={({pressed}) => [{
                                 backgroundColor: t.backgroundModal,
-                                margin: 4, padding: 12,
+                                flexShrink: 1, minHeight: 44, paddingHorizontal: 12, paddingVertical: 8,
                                 borderRadius: 22,
                                 flexDirection: "row",
                                 alignItems: "center",
@@ -544,8 +545,16 @@ export default function FavoritesScreen() {
                                 opacity: pressed ? 0.6 : 1,
                             }]}
                             onPress={async () => {
-                                await signOut();
-                                Alert.alert(tr("profile.logoutSuccess"));
+                                if (loggingOut.current) return;
+                                loggingOut.current = true;
+                                try {
+                                    const result = await signOut();
+                                    Alert.alert(tr(result.success ? "profile.logoutSuccess" : "accountErrors.logout"));
+                                } catch {
+                                    Alert.alert(tr("accountErrors.logout"));
+                                } finally {
+                                    loggingOut.current = false;
+                                }
                             }}
                         >
                             <SymbolView
@@ -553,7 +562,7 @@ export default function FavoritesScreen() {
                                 style={{width: 18, height: 18}}
                                 tintColor={t.destructive}
                             />
-                            <Text style={{color: t.destructive, fontWeight: "600", fontSize: 15}}>
+                            <Text style={{color: t.destructive, fontWeight: "600", fontSize: 15, flexShrink: 1, textAlign: "center"}} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.85}>
                                 {tr("profile.logout")}
                             </Text>
                         </Pressable>
@@ -644,7 +653,7 @@ export default function FavoritesScreen() {
                                     try {
                                         const result = await signIn(email, password);
                                         if (!result.success) {
-                                            Alert.alert(tr("profile.login"), result.error || tr("mfa.unavailable"));
+                                            Alert.alert(tr("profile.login"), tr(result.error || "mfa.unavailable"));
                                         }
                                     } catch {
                                         Alert.alert(tr("profile.login"), tr("mfa.unavailable"));
@@ -735,7 +744,7 @@ const styles = StyleSheet.create({
         gap: 4,
     },
     statCardWide: {
-        flex: 1,
+        justifyContent: "center",
     },
     statIcon: {
         width: 22,

@@ -79,7 +79,7 @@ function useLocalOwner(revision: number) {
 export function RecapProvider({children}: {children: ReactNode}) {
     const {user} = useAuth();
     const {activeSource, document, resetRevision, switchingToCloud} = useLocalMode();
-    const {games} = useUserGames();
+    const {confirmedGames} = useUserGames();
     const {year, preview, refresh} = useEditionPeriod();
     const localOwner = useLocalOwner(resetRevision);
     const local = activeSource === "local";
@@ -87,8 +87,8 @@ export function RecapProvider({children}: {children: ReactNode}) {
     const localGames = local ? document?.games : undefined;
     const source = useMemo(() => {
         if (!year || !owner || switchingToCloud || (local && !localGames)) return null;
-        return {owner, year, preview, localGames, games, refresh};
-    }, [year, preview, owner, switchingToCloud, local, localGames, games, refresh]);
+        return {owner, year, preview, localGames, confirmedGames, refresh};
+    }, [year, preview, owner, switchingToCloud, local, localGames, confirmedGames, refresh]);
     const edition = source && editionKey(source);
     const session = useMemo(() => ({edition}), [edition]);
     const [ready, setReady] = useState<typeof session | null>(null);
@@ -115,8 +115,13 @@ export function RecapProvider({children}: {children: ReactNode}) {
             setCompleted(flag ? key : null);
             setReady(session);
         }
-        void check(source, edition).catch(() => { if (!signal.aborted) setReady(null); });
-        return () => controller.abort();
+        const timer = setTimeout(() => {
+            void check(source, edition).catch(() => { if (!signal.aborted) setReady(null); });
+        }, 250);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
     }, [source, edition, session]);
 
     const open = useCallback(() => {

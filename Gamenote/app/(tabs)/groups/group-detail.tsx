@@ -1,71 +1,102 @@
+import {SafeAreaView} from "react-native-screens/experimental";
 import SortMenu from "@/components/SortMenu";
 import {normalizeTitle, sortedGames, sortKeys, type SortKey} from "@/utils/library";
 import {useGamePresentation} from "@/context/localMode";
-import {screenContent} from "@/constants/layout";
-import {ScreenFlatList, ScreenViewport} from "@/components/ScreenViewport";
+import {useSettings} from "@/context/settings";
+import {ScreenViewport} from "@/components/ScreenViewport";
 import {useLocalSearchParams, Stack, Link, useRouter} from "expo-router";
 import {useTheme} from "@/context/theme";
 import {useGroups} from "@/context/GroupsContext";
-import GroupPoster from "@/components/GroupPoster";
-import {ActivityIndicator, Text, TextInput, View, StyleSheet, Pressable} from "react-native";
+import GameLibraryList from "@/components/GameLibraryList";
+import {ActivityIndicator, LayoutAnimation, Text, TextInput, View, StyleSheet, Pressable} from "react-native";
 import {useUserGames} from "@/hooks/useUserGames";
-import {useMemo, useState} from "react";
+import {useCallback, useLayoutEffect, useMemo, useState} from "react";
+import {useReducedMotion} from "react-native-reanimated";
 import {SymbolView} from "expo-symbols";
 import {useTranslation} from "react-i18next";
 
-// Boja metacritic bedža kao u searchu
-function metacriticColor(score: number) {
-    if (score >= 90) return '#00CE7A';
-    if (score >= 75) return '#66CC33';
-    if (score >= 50) return '#FFCC33';
-    return '#FF0000';
-}
-
+const SEARCH_HEIGHT = 44;
+const SEARCH_MARGIN = 8;
 
 export default function GroupDetail(){
     const { t: tr, i18n } = useTranslation();
     const { id } = useLocalSearchParams<{ id: string }>();
     const {theme, themeColors: t} = useTheme();
-    const {platformStyle} = useGamePresentation();
-    const {groups, getGamesInGroup } = useGroups();
+    const {canEditLibrary} = useGamePresentation();
+    const {compactCards, display: {showGroupSearch}} = useSettings();
+    const reducedMotion = useReducedMotion();
+    const {groups, getGamesInGroup, error: groupError, isLoading: loadingGroups, refreshGroups} = useGroups();
     const router = useRouter();
-    const {games: allGames, isLoading, error, refresh} = useUserGames();
+    const {games: allGames, isLoading, error, refresh, deleteGame} = useUserGames();
     const gamesMap = useMemo(() => new Map(allGames.map(g => [g.db_id ?? g.game_id, g])), [allGames]);
 
     const [sort, setSort] = useState<SortKey | "original">("original");
     const [search, setSearch] = useState("");
-    const group = groups.find((g)=>g.id === id); // AKO grupa NIJE PRONAĐENA
-    if(!group){
-        return (
-            <ScreenViewport backgroundColor={t.background} style={{justifyContent: "center", alignItems: "center"}}>
-                <Text style={{color: t.text}}>{tr("groups.notFound")}</Text>
-            </ScreenViewport>
-        );
-    }
-
-    const gameIds = getGamesInGroup(group.id);
-    const games = gameIds
-        .map((gameId) => gamesMap.get(gameId))
-        .filter((game): game is NonNullable<typeof game> => Boolean(game));
-
-    const query = normalizeTitle(search);
-    const filtered = query ? games.filter(game => normalizeTitle(game.title).includes(query)) : games;
-    const visible = sort === "original" ? filtered : sortedGames(filtered, sort, i18n.language);
-    const completed = games.filter(game => game.status === "completed").length;
-    const percent = games.length ? Math.round(completed / games.length * 100) : 0;
-
-    // Prosjek ocjena igara u grupi
-    let ratingSum = 0;
-    let ratingCount = 0;
-    let totalPlaytime = 0;
-    for (const game of games) {
-        if (typeof game.rating === 'number') {
-            ratingSum += game.rating;
-            ratingCount += 1;
+    const [availableHeight, setAvailableHeight] = useState(0);
+    const [grid, setGrid] = useState({columns: 1, top: 0, height: 0, withSearch: false});
+    const group = groups.find(entry => entry.id === id);
+    const summary = useMemo(() => {
+        const games = [];
+        let completed = 0;
+        let ratingSum = 0;
+        let ratingCount = 0;
+        let totalPlaytime = 0;
+        for (const gameId of getGamesInGroup(id)) {
+            const game = gamesMap.get(gameId);
+            if (!game) continue;
+            games.push(game);
+            if (game.status === "completed") completed++;
+            if (typeof game.rating === "number") {
+                ratingSum += game.rating;
+                ratingCount++;
+            }
+            totalPlaytime += game.play_time ?? 0;
         }
-        totalPlaytime += game.play_time ?? 0;
+        return {games, completed, totalPlaytime, avgRating: ratingCount ? ratingSum / ratingCount : null};
+    }, [getGamesInGroup, gamesMap, id]);
+    const {games, completed, avgRating, totalPlaytime} = summary;
+    const percent = games.length ? Math.round(completed / games.length * 100) : 0;
+    const ordered = useMemo(() => {
+        const list = sort === "original" ? games : sortedGames(games, sort, i18n.language);
+        return list.map(game => ({game, title: normalizeTitle(game.title)}));
+    }, [games, sort, i18n.language]);
+    // Dovoljno je vidjeti početak posljednjeg reda.
+    const rows = Math.ceil(games.length / grid.columns);
+    const lastRowTop = grid.top + (rows - 1) * grid.height - (grid.withSearch ? SEARCH_HEIGHT + SEARCH_MARGIN : 0);
+    const overflow = rows > 1 && grid.height > 0 && availableHeight > 0 && lastRowTop + 44 > availableHeight;
+    const shouldShowSearch = showGroupSearch && games.length > 0 && (search.length > 0 || overflow);
+    const [showSearch, setShowSearch] = useState(false);
+    useLayoutEffect(() => {
+        if (showSearch === shouldShowSearch && (showGroupSearch || !search)) return;
+        // Pričekaj završetak mjerenja prije animacije.
+        const frame = requestAnimationFrame(() => {
+            if (!showGroupSearch) setSearch("");
+            if (!reducedMotion) {
+                LayoutAnimation.configureNext(LayoutAnimation.create(220, "easeInEaseOut", "opacity"));
+            }
+            setShowSearch(shouldShowSearch);
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [showGroupSearch, search, shouldShowSearch, showSearch, reducedMotion]);
+
+    const measureGrid = useCallback((layout: {columns: number; top: number; height: number}) => {
+        setGrid({...layout, withSearch: showSearch});
+    }, [showSearch]);
+    const query = showGroupSearch ? normalizeTitle(search) : "";
+    const visible = useMemo(() => ordered.filter(item => item.title.includes(query)).map(item => item.game), [ordered, query]);
+    const retry = <Pressable accessibilityRole="button" style={{padding: 16}} onPress={() => {
+        void refreshGroups();
+        void refresh();
+    }}>
+        <Text style={{color: t.text}}>{tr(group ? "ui.stale" : groupError ?? "groups.loadError")}</Text>
+        <Text style={{color: t.accent}}>{tr("ui.retry")}</Text>
+    </Pressable>;
+    if (!group) {
+        return <ScreenViewport backgroundColor={t.background} style={{justifyContent: "center", alignItems: "center"}}>
+            {loadingGroups ? <ActivityIndicator/> : groupError ? retry :
+                <Text style={{color: t.text}}>{tr("groups.notFound")}</Text>}
+        </ScreenViewport>;
     }
-    const avgRating = ratingCount > 0 ? ratingSum / ratingCount : null;
 
     return (
         <>
@@ -73,7 +104,7 @@ export default function GroupDetail(){
                 options={{
                     title: group.name,
                     headerBackTitle: tr("common.back"),
-                     headerRight: () => (
+                    headerRight: canEditLibrary ? () => (
                         <Link
                             href={{
                                 pathname: "/(modals)/modalEditGroups",
@@ -90,39 +121,37 @@ export default function GroupDetail(){
                                 />
                             </Pressable>
                         </Link>
-                    ),
+                    ) : undefined,
                 }}
             />
-            <ScreenFlatList
-                backgroundColor={t.background}
-                contentContainerStyle={[screenContent.detail, {paddingBottom: 16}]}
+            <GameLibraryList
+                tab="groups"
+                compact={compactCards}
+                onDelete={deleteGame}
                 keyboardDismissMode="interactive"
                 keyboardShouldPersistTaps="handled"
-                data={visible}
-                ListEmptyComponent={isLoading ? <ActivityIndicator color={t.accent}/> : error ? (
-                    <Pressable onPress={refresh} style={{padding: 16}} accessibilityRole="button">
-                        <Text style={{color: t.accent}}>{tr("ui.retry")}</Text>
-                    </Pressable>
-                ) : games.length ? <Pressable style={{alignItems: "center", padding: 14}} accessibilityRole="button"
+                games={visible}
+                onGridLayout={measureGrid}
+                empty={isLoading || loadingGroups ? <ActivityIndicator color={t.accent}/> : error || groupError ? undefined : games.length ? <Pressable style={{alignItems: "center", padding: 14}} accessibilityRole="button"
                     onPress={() => setSearch("")}>
                     <Text style={{color: t.secondaryText}}>{tr("search.rawgNoResults")}</Text>
                     <Text style={{color: t.accent}}>{tr("ui.reset")}</Text>
-                </Pressable> : <Pressable style={{padding: 18}} accessibilityRole="button" onPress={() =>
+                </Pressable> : canEditLibrary ? <Pressable style={{padding: 18}} accessibilityRole="button" onPress={() =>
                     router.push({pathname: "/(modals)/modalEditGroups", params: {group: JSON.stringify(group)}})}>
                     <Text style={{color: t.accent}}>{tr("ui.pick")}</Text>
-                </Pressable>}
-                keyExtractor={game => game.db_id ?? game.game_id}
+                </Pressable> : undefined}
                 ListHeaderComponent={
                     <>
-                        {games.length > 0 && <View style={{flexDirection: "row", alignItems: "center", gap: 8,
-                            marginHorizontal: 12, marginTop: 8, paddingHorizontal: 12, borderRadius: 22,
+                        {(groupError || error) && retry}
+                        {showSearch && <View style={{flexDirection: "row", alignItems: "center", gap: 8,
+                            marginHorizontal: 12, marginTop: SEARCH_MARGIN, height: SEARCH_HEIGHT, paddingHorizontal: 12, borderRadius: 22,
                             backgroundColor: theme === "dark" ? "#2C2C2E" : t.card}}>
                             <SymbolView name="magnifyingglass" size={18} tintColor={t.secondaryText}/>
                             <TextInput value={search} onChangeText={setSearch} autoCorrect={false} returnKeyType="search"
                                 clearButtonMode="while-editing" keyboardAppearance={theme}
                                 accessibilityLabel={tr("search.placeholderMyGames")} placeholder={tr("search.placeholderMyGames")}
                                 placeholderTextColor={t.secondaryText} selectionColor={t.accent}
-                                style={{flex: 1, minHeight: 44, fontSize: 17, color: t.text}}/>
+                                style={{flex: 1, height: SEARCH_HEIGHT, fontSize: 17, color: t.text}}/>
                         </View>}
                         <View style={styles.ratingRow}>
                             {group.type && (
@@ -199,65 +228,16 @@ export default function GroupDetail(){
                         </View>}
                     </>
                 }
-                renderItem={({item: game}) => {
-                    const platform = platformStyle(game.platform);
-                    return (
-                        <Pressable onPress={() => router.push({ //KADA KORISNIK KLIKNE NA NEKU IGRU OTVORI DETALJE IGRE
-                            pathname: "/(tabs)/groups/details",
-                            params: { game: JSON.stringify(game) },
-                        })}>
-                            <View style={[styles.gameCard, {backgroundColor: t.card}]}>
-                                <GroupPoster game={game} style={styles.gameImage} iconSize={24}/>
-                                <View style={styles.gameInfo}>
-                                    <Text style={{color: t.text, fontWeight: "600", fontSize: 15}}>{game?.title}</Text>
-                                    {game?.genre && (
-                                        <Text style={{color: t.secondaryText, fontSize: 12, marginTop: 2}}>{game.genre}</Text>
-                                    )}
-                                </View>
-                                <View style={styles.gameSecondaryInfo}>
-                                    {typeof game?.rating === 'number' && (
-                                        <View style={styles.starsRow}>
-                                            {[1, 2, 3, 4, 5].map(star => (
-                                                <SymbolView
-                                                    key={star}
-                                                    name={star <= game.rating! ? 'star.fill' : 'star'}
-                                                    size={14}
-                                                    tintColor={star <= game.rating! ? '#FF9F0A' : t.secondaryText}
-                                                    style={{marginLeft: 2}} />
-                                            ))}
-                                        </View>
-                                    )}
-                                    {typeof game?.metacriticScore === 'number' && game.metacriticScore > 0 && (
-                                        <View style={[styles.metaBadge, {backgroundColor: metacriticColor(game.metacriticScore)}]}>
-                                            <Text style={styles.metaText}>{game.metacriticScore}</Text>
-                                        </View>
-                                    )}
-                                    {platform && (
-                                        <View style={[styles.platformBadge, {backgroundColor: theme === 'dark' ? '#2C2C2E' : '#F2F2F7'}]}>
-                                            <Text style={[styles.platformText, {color: platform.text}]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
-                                                {typeof game.play_time === 'number'
-                                                    ? `${game.play_time.toLocaleString(i18n.language)} h · ${platform.label}`
-                                                    : `via ${platform.label}`}
-                                            </Text>
-                                        </View>
-                                    )}
-                                </View>
-                            </View>
-                        </Pressable>
-                    );
-                }}
             />
+            <SafeAreaView pointerEvents="none" edges={{top: true, bottom: true}} style={StyleSheet.absoluteFill}>
+                <View style={{flex: 1}} onLayout={event => setAvailableHeight(event.nativeEvent.layout.height)}/>
+            </SafeAreaView>
         </>
     );
 }
 
 
 const styles = StyleSheet.create({
-    header: {
-        padding: 20,
-        margin: 12,
-        borderRadius: 12,
-    },
     ratingRow: {
         flexDirection: "column",
         //marginTop: 4,
@@ -281,53 +261,6 @@ const styles = StyleSheet.create({
     },
     avgText: {
         fontSize: 18,
-        fontWeight: "700",
-    },
-    gameCard: {
-        flexDirection: "row",
-        margin: 12,
-        marginTop: 0,
-        borderRadius: 10,
-        overflow: "hidden",
-    },
-    gameImage: {
-        width: 100,
-    },
-    gameInfo: {
-        flex: 1,
-        padding: 12,
-        justifyContent: "center",
-    },
-    gameSecondaryInfo: {
-        flex: 1,
-        padding: 10,
-        alignItems: "flex-end",
-        justifyContent: "space-between",
-    },
-    starsRow: {
-        flexDirection: "row",
-        alignItems: "center",
-    },
-    metaBadge: {
-        paddingHorizontal: 8,
-        paddingVertical: 2,
-        borderRadius: 4,
-        marginTop: 4,
-    },
-    metaText: {
-        color: "#fff",
-        fontSize: 13,
-        fontWeight: "700",
-    },
-    platformBadge: {
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 16,
-        marginTop: 4,
-        maxWidth: "100%",
-    },
-    platformText: {
-        fontSize: 12,
         fontWeight: "700",
     },
 });

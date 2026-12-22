@@ -6,6 +6,7 @@ import {useTranslation} from "react-i18next";
 import * as Haptics from "expo-haptics";
 
 export function saveError(error: unknown, local = false) {
+    if (local && error instanceof Error && error.message === "localConflict") return "ui.conflict";
     if (local) return error instanceof Error && error.message === "localGame" ? "gameDetails.notFound" : "screens.localMode.storageError";
     const failure = error as {message?: string; code?: string; status?: number};
     if (failure?.status === 401 || /session|jwt/i.test(failure?.message ?? "") || failure?.code === "PGRST301") return "ui.session";

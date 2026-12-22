@@ -4,6 +4,8 @@ export function normalizeTotpCode(value: string) {
 
 export function totpQrMarkup(value: string) {
     const svg = value.replace(/^data:image\/svg\+xml(?:;utf-8)?,/i, "");
+    if (svg.length > 256000 || !/<svg\b/i.test(svg) ||
+        /<!DOCTYPE|<!ENTITY|<(?:style|script|image|foreignObject|use|a)\b|\b(?:href|style|on\w+)\s*=|url\s*\(/i.test(svg)) return "";
     return svg.replace(/<svg\b[^>]*>/i, tag => {
         if (/\bviewBox\s*=/.test(tag)) return tag;
         const width = tag.match(/\swidth\s*=\s*["']([\d.]+)(?:px)?["']/i)?.[1];

@@ -120,6 +120,7 @@ export function subscribeLocalData(listener: () => void) {
 }
 
 function publish(next: LocalState) {
+    if (next.document !== state.document) checkedDocument = null;
     state = next;
     for (const listener of listeners) listener();
 }
@@ -152,7 +153,7 @@ async function initializeDocument(db: SQLiteDatabase) {
 }
 
 async function readDocument() {
-    return state.document ?? initializeDocument(localDatabase());
+    return state.document ?? await initializeDocument(localDatabase());
 }
 
 export function initializeLocalData(db: SQLiteDatabase | null, defer = false) {
@@ -178,6 +179,7 @@ async function replaceDocument(document: LocalDocument, source?: SQLiteDatabase,
     try {
         await afterCommit?.();
     } finally {
+        photoVersions.clear();
         publish({...saved, document, error: false, resetRevision: state.resetRevision + 1});
     }
 }
@@ -194,8 +196,8 @@ export function deleteLocalProfile(clearPreferences?: () => Promise<void>) {
     return serialize(() => replaceDocument(emptyDocument(), undefined, clearPreferences));
 }
 
-export function restoreLocalBackup(document: LocalDocument, source?: SQLiteDatabase) {
-    return serialize(() => replaceDocument(document, source));
+export function restoreLocalBackup(document: LocalDocument, source?: SQLiteDatabase, afterCommit?: () => Promise<void>) {
+    return serialize(() => replaceDocument(document, source, afterCommit));
 }
 
 export function readLocalPoster(gameId: string, signal: AbortSignal) {
@@ -206,15 +208,22 @@ export function readLocalPoster(gameId: string, signal: AbortSignal) {
     });
 }
 
-export function readLocalScreenshots(gameId: string, receive: (id: number, data: Uint8Array) => Promise<void>, signal: AbortSignal) {
+const photoVersions = new Map<string, number>();
+export function photoVersion(id: string) {
+    return state.resetRevision + "." + (photoVersions.get(id) ?? 0);
+}
+
+export function screenshotIds(gameId: string) {
+    return serialize(() => localDatabase().getAllAsync<{id: number}>(
+        "SELECT id FROM screenshots WHERE game_id=? ORDER BY id", [gameId]));
+}
+
+export function readScreenshot(gameId: string, id: number, version: string, signal: AbortSignal) {
     return serialize(async () => {
-        if (signal.aborted) return;
-        const photos = localDatabase().getEachAsync<{id: number; data: Uint8Array}>(
-            "SELECT id, data FROM screenshots WHERE game_id=? ORDER BY id", [gameId]);
-        for await (const photo of photos) {
-            if (signal.aborted) return;
-            await receive(photo.id, photo.data);
-        }
+        if (signal.aborted || version !== photoVersion(gameId)) return;
+        const row = await localDatabase().getFirstAsync<{data: Uint8Array}>(
+            "SELECT data FROM screenshots WHERE game_id=? AND id=?", [gameId, id]);
+        return row?.data;
     });
 }
 
@@ -233,12 +242,19 @@ export function editLocalDocument<T>(edit: (document: LocalDocument) => T) {
     return updateDocument(edit, {copyAll: true});
 }
 
-export function checkLocalDatabase() {
+let checkedDocument: LocalDocument | null = null;
+
+export function checkLocalDatabase(force = true) {
     return serialize(async () => {
         const db = localDatabase();
-        if (!state.document || state.error || !await hasCurrentSchema(db)) return false;
+        if (!state.document || state.error) return false;
+        if (!force && checkedDocument === state.document) return true;
+        checkedDocument = null;
+        if (!await hasCurrentSchema(db)) return false;
         const check = await db.getFirstAsync<{quick_check: string}>("PRAGMA quick_check(1)");
-        return check?.quick_check === "ok" && !await db.getFirstAsync("PRAGMA foreign_key_check");
+        const valid = check?.quick_check === "ok" && !await db.getFirstAsync("PRAGMA foreign_key_check");
+        if (valid) checkedDocument = state.document;
+        return valid;
     });
 }
 
@@ -275,6 +291,9 @@ function updateDocument<T>(edit: (document: LocalDocument) => T, options: EditOp
         if (changed) {
             const saved = await saveDatabase(localDatabase(), document, previous, {photos, posters: state.posters, avatar});
             if (avatar !== undefined) avatarRevision++;
+            if (photos && (photos.changes.added.length || photos.changes.removed.length || photos.changes.poster !== undefined)) {
+                photoVersions.set(photos.gameId, (photoVersions.get(photos.gameId) ?? 0) + 1);
+            }
             publish({...state, document, ...saved, avatar: avatar === undefined ? state.avatar : avatar, error: false});
         }
         return result;
@@ -367,12 +386,17 @@ export function addLocalGame(game: Game, groupIds: string[] = [], photos?: Local
     }, {photos: photos && {gameId: db_id, changes: photos}});
 }
 
-export function updateLocalGame(id: string, changes: Partial<Game>, groupChanges?: {add: string[]; remove: string[]}, photos?: LocalPhotoChanges) {
+export function updateLocalGame(id: string, changes: Partial<Game>, groupChanges?: {add: string[]; remove: string[]}, photos?: LocalPhotoChanges, original?: Game) {
     return updateDocument(document => {
         const index = document.games.findIndex(game => game.db_id === id);
         if (index < 0) throw new Error("localGame");
         document.games = [...document.games];
         const previous = document.games[index];
+        if (original) {
+            for (const key of Object.keys(changes) as (keyof Game)[]) {
+                if (previous[key] !== original[key] && previous[key] !== changes[key]) throw new Error("localConflict");
+            }
+        }
         const game: LocalGame = {...localGameFields({...previous, ...changes}), db_id: id};
         if (!game.status && previous.legacy_status != null) game.legacy_status = previous.legacy_status;
         document.games[index] = game;

@@ -11,7 +11,7 @@ import {useUserGames} from "@/hooks/useUserGames";
 import {STATUS_PLATFORM} from "@/common/StatusCommons";
 import GameLibraryList from "@/components/GameLibraryList";
 import {SymbolView} from "expo-symbols";
-import * as Haptics from 'expo-haptics';
+import {useImpact} from "@/hooks/useImpact";
 import {useTranslation} from "react-i18next";
 import SelectMenu from "@/components/SelectMenu";
 import PlatformIcon from "@/components/PlatformIcon";
@@ -35,6 +35,7 @@ export default function FavoritesScreen() {
 }
 
 function Library({preference}: {preference: ReturnType<typeof useLibraryPreference>}) {
+    const impact = useImpact();
     const {t: tr, i18n} = useTranslation();
     const local = useLocalMode().activeSource === "local";
     const {destination, visit} = useLocalSearchParams<{destination?: string; visit?: string}>();
@@ -52,14 +53,14 @@ function Library({preference}: {preference: ReturnType<typeof useLibraryPreferen
 
     // Odvojeno stanje za pull-to-refresh
     const onRefresh = useCallback(async () => {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        impact("light");
         setRefreshing(true);
         try {
             await refresh();
         } finally {
             setRefreshing(false);
         }
-    }, [refresh]);
+    }, [refresh, impact]);
 
     const platforms = useMemo(
         () => [...new Set(games.map(g => g.platform).filter(Boolean))] as string[],
@@ -97,7 +98,7 @@ function Library({preference}: {preference: ReturnType<typeof useLibraryPreferen
                     headerRight: () => (
                         <SortMenu selected={sortBy} options={sortKeys}
                             onSelect={value => {
-                                void Haptics.selectionAsync();
+                                impact("selection");
                                 setTemporary(false);
                                 preference.save(value);
                             }}/>
@@ -113,7 +114,7 @@ function Library({preference}: {preference: ReturnType<typeof useLibraryPreferen
                             ]}
                             selected={platformFilter === null ? "all" : `platform:${platformFilter}`}
                             onSelect={(value) => {
-                                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                                impact("light");
                                 // Isti odabir ponovno gasi filter
                                 if (value === "all") setPlatformFilter(null);
                                 else {
@@ -154,11 +155,11 @@ function Library({preference}: {preference: ReturnType<typeof useLibraryPreferen
                                     key={item.key} accessibilityRole="button" accessibilityState={{selected: active}}
                                     accessibilityLabel={label + ", " + (counts[key] ?? 0)}
                                     onLongPress={star ? () => {
-                                        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft);
+                                        impact("soft");
                                         setStatusFilter(active && key === "four" ? null : "four");
                                     } : undefined}
                                     onPress={() => {
-                                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft);
+                                        impact("soft");
                                         setStatusFilter(active ? null : item.key);
                                     }}
                                     style={{

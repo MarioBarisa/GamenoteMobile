@@ -1,3 +1,5 @@
+import CatalogAdd from "@/components/CatalogAdd";
+import {addGameParam} from "@/utils/catalog";
 import {useFormSave, saveError} from "@/hooks/useFormSave";
 import {useGameForm} from "@/hooks/useGameForm";
 import LocalGamePhotos from "@/components/LocalGamePhotos";
@@ -29,23 +31,23 @@ import {useTranslation} from "react-i18next";
 import SelectMenu from "@/components/SelectMenu";
 
 export default function AddGameModal() {
+    const {game, catalogId} = useLocalSearchParams<{game?: string; catalogId?: string}>();
+    if (catalogId) return <CatalogAdd key={catalogId} id={catalogId} render={data => <GameForm gameParam={data}/>}/>;
+    return <GameForm gameParam={game}/>;
+}
+
+function GameForm({gameParam}: {gameParam?: string}) {
     const {t: tr, i18n} = useTranslation();
-    const {game: gameParam} = useLocalSearchParams<{ game: string }>();
     const {theme, themeColors: t} = useTheme();
     const {addGame} = useUserGames();
     const {activeSource, document} = useLocalMode();
     const progressModes = activeSource === "local" ? [...PROGRESS_MODES, ...document?.trackers ?? []] : PROGRESS_MODES;
     const isLocal = activeSource === "local";
-    const manual = isLocal && !gameParam;
-    const {groups, addGameToGroup} = useGroups();
+    const manual = isLocal && gameParam === undefined;
+    const {groups, membershipOperations} = useGroups();
 
-    const ravgGame: Partial<Game> & {supported?: string[]} = (() => {
-        try {
-            return gameParam ? JSON.parse(gameParam) : {};
-        } catch {
-            return {};
-        }
-    })();
+    const catalog = addGameParam(gameParam ?? "", isLocal);
+    const ravgGame = catalog ?? {};
 
     const available = isLocal ? document?.platforms ?? [] : [
         'PlayStation 5', 'PlayStation 4',
@@ -79,6 +81,7 @@ export default function AddGameModal() {
     const save = useFormSave(fields.dirty || includeDescription || !!selectedGroupIds.length ||
         !!photos.added.length || !!photos.removed.length || !!photos.poster, picking);
     const {saving} = save;
+    if (!manual && !catalog) return <Text style={{padding: 20, color: t.text}}>{tr("gameDetails.notFound")}</Text>;
     const handleAdd = async () => {
         if (!fields.validate() || !save.begin()) return;
         const completeGame: Game = {
@@ -110,7 +113,7 @@ export default function AddGameModal() {
         };
         try {
             const id = await addGame(completeGame, isLocal ? selectedGroupIds : undefined, isLocal ? photos : undefined);
-            await save.finish(isLocal ? [] : selectedGroupIds.map(groupId => () => addGameToGroup(id ?? "", groupId)));
+            await save.finish(isLocal ? [] : membershipOperations("game_id", id ?? "", selectedGroupIds));
         } catch (error) {
             save.unlock();
             Alert.alert(tr("editGame.errorTitle"), tr(saveError(error, isLocal)));
@@ -198,9 +201,9 @@ export default function AddGameModal() {
                         onSelect={value => fields.changeTracker(form.platform, value as ProgressModeKey)}
                     />
                 </View>
-                <View {...fields.row("progress")} style={styles.row}>
+                <View {...fields.row("progress")} style={styles.progressRow}>
                     <Text style={[styles.label, {color: t.text}]}>{tr('editGame.achievementsLabel')}</Text>
-                    <View style={styles.controls}>
+                    <View style={styles.progressPair}>
                         <TextInput {...fields.input("progress")} accessibilityLabel={tr("editGame.achievementsLabel")} editable={!saving} style={[styles.numInput, {
                             color: t.text,
                             backgroundColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA'
@@ -209,7 +212,7 @@ export default function AddGameModal() {
                                    onChangeText={v => {
                                        if (/^\d*$/.test(v)) patch('progress_value', v === '' ? undefined : Number(v));
                                    }}
-                                   keyboardType="number-pad"
+                                   maxFontSizeMultiplier={1.4} keyboardType="number-pad"
                                    placeholder={tr('editGame.achievementPlaceholder')}
                                    placeholderTextColor={t.secondaryText}
                                    maxLength={4}/>
@@ -222,7 +225,7 @@ export default function AddGameModal() {
                                    onChangeText={v => {
                                        if (/^\d*$/.test(v)) patch('progress_total', v === '' ? undefined : Number(v));
                                    }}
-                                   keyboardType="number-pad"
+                                   maxFontSizeMultiplier={1.4} keyboardType="number-pad"
                                    placeholder={tr('editGame.achievementPlaceholder')}
                                    placeholderTextColor={t.secondaryText}
                                    maxLength={4}/>

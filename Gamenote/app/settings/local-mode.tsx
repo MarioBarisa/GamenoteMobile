@@ -11,6 +11,7 @@ import {Image} from "expo-image";
 import {SymbolView} from "expo-symbols";
 import {useTranslation} from "react-i18next";
 import {ModalButton, ModalInput, ModalText} from "@/components/AccountModal";
+import {removeIgdbCredentials} from "@/services/igdbApi";
 import IgdbCredentialsForm from "@/components/IgdbCredentialsForm";
 import PlatformIcon from "@/components/PlatformIcon";
 import {ColorPicker, Host} from "@expo/ui/swift-ui";
@@ -47,16 +48,21 @@ function Description({children}: {children: ReactNode}) {
 function DatabaseStatus() {
     const {t} = useTranslation();
     const {themeColors: c} = useTheme();
+    const [attempt, setAttempt] = useState(0);
     const [healthy, setHealthy] = useState<boolean | null>(null);
     useEffect(() => {
         let active = true;
-        checkLocalDatabase().catch(() => false).then(ok => {
+        checkLocalDatabase(attempt > 0).catch(() => false).then(ok => {
             if (active) setHealthy(ok);
         });
         return () => { active = false; };
-    }, []);
+    }, [attempt]);
     const label = healthy === null ? "databaseChecking" : healthy ? "databaseOk" : "databaseFailed";
-    return <View style={styles.row} accessible>
+    return <Pressable style={styles.row} accessibilityRole="button" disabled={healthy === null}
+                      accessibilityHint={t("ui.checkDatabase")} onPress={() => {
+                          setHealthy(null);
+                          setAttempt(value => value + 1);
+                      }}>
         <Text style={[styles.label, {color: c.text}]}>{t("screens.localMode.database")}</Text>
         {healthy === null ? <ActivityIndicator size="small"/> :
             <SymbolView name={healthy ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"}
@@ -64,7 +70,7 @@ function DatabaseStatus() {
         <Text style={{color: healthy === false ? c.destructive : c.secondaryText, flexShrink: 1}}>
             {t("screens.localMode." + label)}
         </Text>
-    </View>;
+    </Pressable>;
 }
 
 function ProfileFields({profile}: {profile: LocalProfile}) {
@@ -131,7 +137,7 @@ export default function LocalModeSettings() {
     const {t, i18n} = useTranslation();
     const {themeColors: c} = useTheme();
     const {document, storageError, storageIssue, retryStorage, legacyRemaining, storageSize, mirrorEnabled, mirrorBusy, mirrorError, knownCloudUserId,
-        canChangeMirror, setMirrorEnabled, lastSync, syncNow, igdbConfigured, eraseLocalProfile, resetRevision} = useLocalMode();
+        canChangeMirror, setMirrorEnabled, lastSync, syncNow, igdbConfigured, refreshIgdbStatus, eraseLocalProfile, resetRevision} = useLocalMode();
     const [platform, setPlatform] = useState("");
     const [color, setColor] = useState(DEFAULT_COLOR);
     const [tracker, setTracker] = useState("");
@@ -164,14 +170,17 @@ export default function LocalModeSettings() {
         try {
             if (await flushColor() === false) return;
             if (action === "export") await exportBackup();
-            else if (await importBackup(confirmImport)) {
+            else if (await importBackup(confirmImport, async () => {
+                await clearLibraryPreferences("local", true).catch(() => Alert.alert(t("ui.historyError")));
+            })) {
                 setPlatform("");
                 setTracker("");
                 setPlatformError(undefined);
                 setTrackerError(undefined);
                 Alert.alert(t("screens.localMode.importSuccess"));
             }
-        } catch {
+        } catch (error) {
+            if (error instanceof Error && error.message === "space") return Alert.alert(t("ui.space"));
             Alert.alert(t(action === "export" ? "screens.localMode.exportError" : "screens.localMode.importError"));
         } finally {
             setBackup(null);
@@ -241,6 +250,12 @@ export default function LocalModeSettings() {
         }, {name, value: color}).then(result => { if (result) setPlatform(""); });
     }
 
+    async function forgetCredentials() {
+        await removeIgdbCredentials();
+        await refreshIgdbStatus();
+        setShowCredentials(false);
+    }
+
     async function eraseProfile() {
         setDeleting(true);
         try {
@@ -248,7 +263,7 @@ export default function LocalModeSettings() {
             let cleanupFailed = false;
             await eraseLocalProfile(async () => {
                 try {
-                    await clearLibraryPreferences("local");
+                    await Promise.all([clearLibraryPreferences("local"), forgetCredentials()]);
                 } catch {
                     cleanupFailed = true;
                 }
@@ -374,12 +389,20 @@ export default function LocalModeSettings() {
             {showCredentials ? <IgdbCredentialsForm onSaved={() => setShowCredentials(false)}/> :
                 <ModalButton secondary label={t(igdbConfigured ? "screens.localMode.editCredentials" : "screens.localMode.addCredentials")}
                              onPress={() => setShowCredentials(true)}/>}
+            {igdbConfigured && !showCredentials && <ModalButton secondary destructive disabled={deleting}
+                label={t("ui.forgetIgdb")} onPress={() => Alert.alert(t("ui.forgetIgdb"), undefined, [
+                    {text: t("common.cancel"), style: "cancel"},
+                    {text: t("ui.remove"), style: "destructive", onPress: () => {
+                        void forgetCredentials().catch(() => Alert.alert(t("screens.localMode.storageError")));
+                    }},
+                ])}/>}
         </Section>
         <Section title={t("screens.localMode.storage")}>
             <DatabaseStatus key={resetRevision}/>
             <Description>{t("screens.localMode.gameCount", {count: document.games.length})}</Description>
             <Description>{t("screens.localMode.storageSize", {size})}</Description>
             <Description>{t("screens.localMode.backup")}</Description>
+            <Description>{t("ui.backupPrivacy")}</Description>
             <ModalButton label={t("screens.localMode.exportBackup")} onPress={() => runBackup("export")}
                          disabled={deleting || !!backup || mirrorBusy} busy={backup === "export"}/>
             {importButton}

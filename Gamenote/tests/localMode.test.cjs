@@ -13,6 +13,10 @@ function load(path, imports) {
     const {outputText} = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX}});
     const module = {exports: {}};
     new Function("require", "module", "exports", outputText)(name => {
+        if (name === "@/components/GameMetadata" || name === "@/components/CatalogAdd") return {};
+        if (name === "@/components/GameSeries") return load("components/GameSeries.tsx", imports);
+        if (name === "@/hooks/useImpact") return {useImpact: () => () => {}};
+        if (name === "@/utils/catalog") return load("utils/catalog.ts", {});
         if (name === "@/hooks/useLibraryPreference") return {
             clearLibraryPreferences: imports[name]?.clearLibraryPreferences ?? (async () => {}),
             useLibraryPreference: () => ({scope: imports["@/context/localMode"].useLocalMode().activeSource, value: ""}),
@@ -61,7 +65,7 @@ function sqlite(path) {
             const row = db.prepare(sql).get(...params);
             return row ? {...row} : null;
         },
-        getAllAsync: async sql => db.prepare(sql).all().map(row => ({...row})),
+        getAllAsync: async (sql, params = []) => db.prepare(sql).all(...params).map(row => ({...row})),
         async *getEachAsync(sql, params = []) {
             yield* db.prepare(sql).iterate(...params);
         },
@@ -90,7 +94,7 @@ function sqlite(path) {
     };
 }
 
-function fixture(legacy, failAt, defer = false) {
+function fixture(legacy = undefined, failAt = 0, defer = false) {
     const directory = mkdtempSync(join(tmpdir(), "gamenote-"));
     const path = join(directory, "gamenote.db");
     const db = sqlite(path);
@@ -102,9 +106,12 @@ function fixture(legacy, failAt, defer = false) {
     const fileSystem = {
         documentDirectory: "file:///local/Documents/",
         cacheDirectory: pathToFileURL(directory).href + "/",
+        getFreeDiskStorageAsync: async () => 1e10,
         makeDirectoryAsync: async uri => mkdirSync(fileURLToPath(uri)),
         copyAsync: async ({from, to}) => copyFileSync(fileURLToPath(from), fileURLToPath(to)),
-        getInfoAsync: async () => ({exists: legacy !== undefined}),
+        getInfoAsync: async uri => uri.endsWith(".db")
+            ? {exists: existsSync(fileURLToPath(uri)), size: readFileSync(fileURLToPath(uri)).length}
+            : {exists: legacy !== undefined},
         readAsStringAsync: async () => legacy,
         deleteAsync: async uri => {
             if (uri === "file:///local/Documents/gamenote-local.json") {
@@ -118,9 +125,13 @@ function fixture(legacy, failAt, defer = false) {
         },
     };
     const storage = load("services/localDatabase.ts", {
+        "@/services/backupPhoto": {verifyPhoto: async data => {
+            if (data[0] !== 255 || data[1] !== 216 || data.at(-2) !== 255 || data.at(-1) !== 217) throw Error("localBackup");
+        }},
         "expo-file-system/legacy": fileSystem,
         "@/services/localValidation": validation,
     });
+    /** @returns {typeof import("../services/localData")} */
     const reopen = (initialize = true) => {
         const data = load("services/localData.ts", {
             expo,
@@ -141,17 +152,34 @@ function fixture(legacy, failAt, defer = false) {
     return {data: reopen(), reopen, failNext: db.failNext, saved, db, directory, fileSystem, storage, legacy: () => legacy};
 }
 
+const mirrorRows = load("services/userGameRows.ts", {});
+
 function mirrorFixture(data, readPage, recent = null) {
-    const supabase = {from: table => ({select: () => ({eq: (column, user) => {
+    const supabase = {from: table => ({select: (fields, options) => ({eq: (column, user) => {
         assert.equal(column, "user_id");
         assert.equal(user, "my-account");
+        assert.equal(options.count, "exact");
+        if (options.head) {
+            assert.equal(fields, "id");
+            return {in: async (key, ids) => {
+                assert.equal(key, "id");
+                assert.ok(ids.length > 0 && ids.length <= 50);
+                const result = await readPage(table, "", Infinity);
+                if (result.error) return result;
+                return {count: result.data.filter(row => ids.includes(row.id)).length, error: null};
+            }};
+        }
+        async function page(cursor, size) {
+            const result = await readPage(table, cursor, size);
+            return {count: result.data?.length, ...result};
+        }
         return {order: key => {
             assert.equal(key, "id");
             return {limit: size => ({
-                then: (resolve, reject) => readPage(table, "", size).then(resolve, reject),
+                then: (resolve, reject) => page("", size).then(resolve, reject),
                 gt: (key, cursor) => {
                     assert.equal(key, "id");
-                    return readPage(table, cursor, size);
+                    return page(cursor, size);
                 },
             })};
         }};
@@ -162,7 +190,7 @@ function mirrorFixture(data, readPage, recent = null) {
         "@/services/gamesCache": {getMirrorGames: () => recent, invalidateGames: () => { recent = null; }, isLoadingGames: () => false},
         "@/services/localData": data,
         "@/services/supabase": {supabase},
-        "@/services/userGameRows": load("services/userGameRows.ts", {}),
+        "@/services/userGameRows": mirrorRows,
     });
 }
 
@@ -340,9 +368,10 @@ test("A deletion on the first cloud page preserves the local edits and links of 
     let deleteDuringRead = false;
     const mirror = mirrorFixture(data, async (table, cursor, size) => {
         if (table !== "games") return {data: [], error: null};
-        const page = games.filter(game => game.id > cursor).slice(0, size);
+        const remaining = games.filter(game => game.id > cursor);
+        const page = remaining.slice(0, size);
         if (!cursor && deleteDuringRead) games = games.slice(1);
-        return {data: page, error: null};
+        return {data: page, count: remaining.length, error: null};
     });
     await mirror.syncLocalMirror("my-account", () => true, {name: "", profileUrl: ""});
     const lastGame = (await saved()).games.find(game => game.game_id === "500");
@@ -377,6 +406,7 @@ function localSettings(mode, data = {}, backup = {}, preferences = {}) {
         "expo-symbols": {},
         "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
         "@/components/AccountModal": {ModalButton},
+        "@/services/igdbApi": {removeIgdbCredentials: async () => {}},
         "@/components/IgdbCredentialsForm": {},
         "@/components/PlatformIcon": {},
         "@/components/SelectMenu": {},
@@ -538,6 +568,11 @@ function modalHooks() {
     return {react, render: component => { index = 0; return component(); }};
 }
 
+function renderEditor(Editor) {
+    const node = Editor();
+    return typeof node.type === "function" ? node.type(node.props) : node;
+}
+
 function gameModal(data, original, activeSource = "local", language = "en") {
     const hooks = modalHooks();
     const alerts = [];
@@ -546,7 +581,7 @@ function gameModal(data, original, activeSource = "local", language = "en") {
     const {default: Modal} = load(original ? "app/(modals)/modalEdit.tsx" : "app/(modals)/addGameModal.tsx", {
         react: hooks.react,
         "react/jsx-runtime": {jsx: element, jsxs: element},
-        "react-native": {ScrollView: "scroll", InputAccessoryView: "toolbar", Alert: {alert: (...args) => alerts.push(args)}, Platform: {OS: "test"}, StyleSheet: {create: value => value}},
+        "react-native": {ActivityIndicator: "spinner", ScrollView: "scroll", InputAccessoryView: "toolbar", Alert: {alert: (...args) => alerts.push(args)}, Platform: {OS: "test"}, StyleSheet: {create: value => value}},
         "expo-router": {useLocalSearchParams: () => params, useRouter: () => ({})},
         "expo-symbols": {},
         "@/components/LocalGamePhotos": {__esModule: true, default: "photos"},
@@ -559,12 +594,12 @@ function gameModal(data, original, activeSource = "local", language = "en") {
         "@/context/GroupsContext": {useGroups: () => ({groups: [], getGroupsForGame: () => []})},
         "@/components/AccountModal": {ModalInput: "field"},
         "@/components/SelectMenu": {__esModule: true, default: "menu"},
-        "@/hooks/useUserGames": {useUserGames: () => ({addGame: data.addLocalGame, updateGame: data.updateLocalGame})},
+        "@/hooks/useUserGames": {useUserGames: () => ({games: data.games ?? (original ? [original] : []), isLoading: data.isLoading, addGame: data.addLocalGame, updateGame: data.updateLocalGame})},
         "@/services/localData": data,
         "@/common/StatusCommons": statusCommons,
         "@/common/ProgressSources": progress,
     });
-    const render = () => hooks.render(Modal);
+    const render = () => hooks.render(() => renderEditor(Modal));
     const field = key => findElement(render(), node => node.type === "field" && node.props.accessibilityLabel === key);
     const action = label => findElement(render(), node => node.props?.accessibilityLabel === label).props.onPress;
     const select = (label, value) => findElement(render(), node => node.type === "menu" && node.props.label === label).props.onSelect(value);
@@ -649,7 +684,8 @@ test("Game modals save automatic dates and preserve manual changes", async () =>
     assert.equal(record.start_date, today);
     assert.equal(record.end_date, today);
 
-    const edit = gameModal(data, {...record, start_date: "2023-02-01", end_date: undefined});
+    await data.updateLocalGame(record.db_id, {start_date: "2023-02-01", end_date: undefined});
+    const edit = gameModal(data, (await data.loadLocalData()).games[0]);
     edit.select("Completed", "dropped");
     const picker = label => findElement(edit.render(), node => node.props?.accessibilityLabel === label);
     assert.equal(statusCommons.localISODate(picker("editGame.endDateLabel").props.value), today);
@@ -704,7 +740,7 @@ test("The game grid uses the measured viewport and keeps the visible game when i
             createElement: (type, props) => element(type, props),
             useState: initial => {
                 const slot = index++;
-                const hook = hooks[slot] ?? (hooks[slot] = {value: initial});
+                const hook = hooks[slot] ?? (hooks[slot] = {value: typeof initial === "function" ? initial() : initial});
                 return [hook.value, value => { hook.value = value; }];
             },
             useRef: initial => {
@@ -712,16 +748,18 @@ test("The game grid uses the measured viewport and keeps the visible game when i
                 return hooks[slot] ?? (hooks[slot] = {current: initial});
             },
             useCallback: callback => callback,
+            useLayoutEffect: run => run(),
         },
         "react/jsx-runtime": {jsx: element, jsxs: element, Fragment: "fragment"},
         "react-native": {
             FlatList: "list", View: "view", StyleSheet: {create: value => value},
             useWindowDimensions: () => ({width: 460}),
         },
-        "react-native-safe-area-context": {SafeAreaView: "safe-area", useSafeAreaInsets: () => ({left: 0, right: 60})},
+        "react-native-screens/experimental": {SafeAreaView: "safe-area"},
+        "react-native-safe-area-context": {useSafeAreaInsets: () => ({left: 0, right: 60})},
         "@/context/theme": {useTheme: () => ({themeColors: {}})},
         "@/components/GameCard": {__esModule: true, default: "full-card"},
-        "@/components/GameCardCompact": {__esModule: true, default: "compact-card"},
+        "@/utils/cardVisibility": load("utils/cardVisibility.ts", {}),
         "@/components/GameCardSkeleton": {},
     });
     const games = Array.from({length: 30}, (_, i) => game(String(i), {db_id: String(i)}));
@@ -729,13 +767,30 @@ test("The game grid uses the measured viewport and keeps the visible game when i
     const list = node => findElement(node, item => item.type === "list").props;
     const first = render();
     assert.equal(list(first).numColumns, 2);
-    assert.equal(list(first).renderItem({item: games[0]}).props.width, 178);
-    list(first).onViewableItemsChanged({viewableItems: [{key: games[11].db_id}]});
+    assert.equal(list(first).renderItem({item: games[0]}).props.style.width, "50%");
+    const firstList = list(first);
+    const visibility = firstList.renderItem({item: games[0]}).props.children.props.visibility;
+    assert.equal(firstList.extraData, undefined);
+    firstList.CellRendererComponent({index: 0}).props.onLayout({nativeEvent: {layout: {y: 110, height: 350}}});
+    assert.deepEqual(list(render()).getItemLayout(games, 3), {index: 3, length: 350, offset: 1160});
+    const seen = [];
+    const stop = visibility.subscribe("11", () => seen.push(visibility.isVisible("11")));
+    const scroll = (...ids) => firstList.onViewableItemsChanged({viewableItems: ids.map(key => ({key}))});
+    scroll("10", "11");
+    scroll("11", "12");
+    scroll("12");
+    stop();
+    scroll("11");
+    assert.deepEqual(seen, [true, false]);
     first.props.children.props.onLayout({nativeEvent: {layout: {width: 800}}});
     const wide = list(render());
     assert.equal(wide.numColumns, 4);
+    assert.equal(wide.getItemLayout, undefined);
     assert.equal(wide.initialScrollIndex, 2);
-    assert.equal(wide.renderItem({item: games[0]}).props.width, 183);
+    const cell = wide.renderItem({item: games[0]}).props;
+    assert.equal(cell.style.width, "25%");
+    assert.equal(cell.style.paddingHorizontal, 6);
+    assert.deepEqual(first.props.edges, {left: true, right: true});
     const calls = [];
     wide.ref.current = {scrollToOffset: options => calls.push(options), scrollToIndex: options => calls.push(options)};
     wide.onScrollToIndexFailed({index: 2, averageItemLength: 200});
@@ -749,11 +804,13 @@ test("Jump Back In keeps the original iPhone layout and fits artwork to Duo and 
     const platform = {OS: "ios", isPad: false};
     let dimensions = {width: 440, height: 956};
     let rail;
+    let canEditLibrary = false;
+    const visited = [];
     let stateIndex = 0;
     const states = [];
     const element = (type, props) => ({type, props});
     const {default: Home} = load("app/(tabs)/home/index.tsx", {
-        "@/components/GameContextMenu": {},
+        "@/components/GameContextMenu": {__esModule: true, default: "gameLink"},
         "@/components/recap/Entry": {RecapEntry: "recap"},
         "@/hooks/useLocalScreenshots": {useLocalPoster: () => undefined},
         react: {
@@ -772,21 +829,36 @@ test("Jump Back In keeps the original iPhone layout and fits artwork to Duo and 
         "expo-status-bar": {useVerticalBarEdgeIOS: () => rail},
         "expo-haptics": {},
         "expo-symbols": {},
-        "expo-router": {},
+        "expo-router": {router: {navigate: route => visited.push(route)}},
         "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
-        "@/components/GameLibraryList": {__esModule: true, default: "library"},
-        "@/context/localMode": {useGamePresentation: () => ({imageUrl: value => value})},
+        "@/components/GameLibraryList": {__esModule: true, default: "library"}, "@/components/CatalogGameCard": {},
+        "@/context/localMode": {useGamePresentation: () => ({canEditLibrary, imageUrl: value => value})},
         "@/context/theme": {useTheme: () => ({themeColors: {}})},
         "@/context/settings": {useSettings: () => ({compactCards: false})},
-        "@/hooks/useUserGames": {useUserGames: () => ({games: [{status: "paused", image_url: "cover"}]})},
+        "@/hooks/useUserGames": {useUserGames: () => ({games: [{db_id: "record", status: "paused", image_url: "cover"}]})},
         "@/common/StatusCommons": {STATUS_CONFIG: {paused: {label: "Paused"}}},
     });
     function render() {
         stateIndex = 0;
-        const card = Home().props.ListFooterComponent;
-        return {card, image: findElement(card, item => item.type === "poster").props};
+        const {ListFooterComponent: card, ListHeaderComponent: header} = Home().props;
+        return {card, header, image: findElement(card, item => item.type === "poster").props};
     }
+    const guest = render();
+    const hasText = key => node => node.props?.children === key;
+    assert.ok(findElement(guest.header, hasText("home.sample")));
+    const action = findElement(guest.header, node => node.props?.onPress && findElement(node, hasText("home.openProfile")));
+    action.props.onPress();
+    assert.deepEqual(visited, ["/profile"]);
+    assert.equal(findElement(guest.card, hasText("home.playToday")), undefined);
+    assert.equal(findElement(guest.card, node => node.props?.onLongPress), undefined);
+
+    canEditLibrary = true;
     const original = render();
+    assert.equal(findElement(original.header, hasText("home.sample")), undefined);
+    assert.ok(findElement(original.card, hasText("home.playToday")));
+    const link = findElement(original.card, node => node.type === "gameLink");
+    assert.equal(link.props.tab, "home");
+    assert.equal(link.props.game.db_id, "record");
     assert.equal(original.image.contentFit, "cover");
     assert.deepEqual(original.image.style[1], {aspectRatio: 15 / 16, maxWidth: 400});
     assert.equal(original.card.props.onLayout, undefined);
@@ -810,43 +882,112 @@ test("Jump Back In keeps the original iPhone layout and fits artwork to Duo and 
 });
 
 test("Resizing the screenshot carousel restores the selected page after content layout", () => {
-    let width = 0;
-    let refIndex = 0;
-    const refs = [];
+    const hooks = modalHooks();
     const offsets = [];
+    let gallery;
     const element = (type, props) => ({type, props});
-    const {default: ScreenshotCarousel} = load("components/ScreenshotCarousel.tsx", {
-        react: {
-            useState: () => [width, value => { width = value; }],
-            useRef: value => {
-                const slot = refIndex++;
-                return refs[slot] ?? (refs[slot] = {current: value});
-            },
-        },
-        "react/jsx-runtime": {jsx: element},
-        "react-native": {ScrollView: "scroll", Pressable: "button", StyleSheet: {create: value => value}},
-        "expo-image": {Image: "image"},
+    const {default: Carousel} = load("components/ScreenshotCarousel.tsx", {
+        "@/components/GalleryPhoto": {}, "@/hooks/useLocalScreenshots": {imageKey: value => value},
+        "@/context/gallery": {useGallery: () => ({setGallery: value => { gallery = value; }})},
+        "expo-router": {Link: {AppleZoom: "zoom"}},
+        react: hooks.react, "react/jsx-runtime": {jsx: element},
+        "react-native": {FlatList: "list", View: "view", StyleSheet: {create: value => value}},
         "react-i18next": {useTranslation: () => ({t: key => key})},
     });
-    const render = () => {
-        refIndex = 0;
-        return ScreenshotCarousel({images: ["first", "second", "third"], isLocal: true, onOpen() {}}).props;
-    };
-    const layout = value => ({nativeEvent: {layout: {width: value}}});
-    const carousel = render();
-    carousel.ref.current = {scrollTo: options => offsets.push(options)};
-    carousel.onLayout(layout(400));
-    render().onContentSizeChange(3 * 392 + 8);
-    render().onMomentumScrollEnd({nativeEvent: {layoutMeasurement: {width: 400}, contentOffset: {x: 784}}});
-    carousel.onLayout(layout(600));
-    const resized = render();
-    resized.onContentSizeChange(3 * 392 + 8);
+    let images = ["first", "second", "third"];
+    const render = () => hooks.render(() => Carousel({images, isLocal: true}));
+    const list = () => findElement(render(), node => node.type === "list").props;
+    const layout = width => findElement(render(), node => node.type === "view").props.onLayout({nativeEvent: {layout: {width}}});
+    list().ref.current = {scrollToOffset: options => offsets.push(options)};
+    layout(384);
+    list().onContentSizeChange(3 * 392 - 8);
+    list().onMomentumScrollEnd({nativeEvent: {layoutMeasurement: {width: 384}, contentOffset: {x: 784}}});
+    layout(584);
+    list().onContentSizeChange(3 * 392 - 8);
     assert.equal(offsets.length, 1);
-    resized.onContentSizeChange(3 * 592 + 8);
-    assert.deepEqual(offsets.at(-1), {x: 1184, animated: false});
+    list().onContentSizeChange(3 * 592 - 8);
+    assert.deepEqual(offsets.at(-1), {offset: 1184, animated: false});
+    const frame = findElement(render(), node => node.type === "zoom").props.children.props;
+    assert.equal(frame.style.aspectRatio, 16 / 9);
+    assert.equal(list().getItemLayout(null, 2).offset, 1184);
+    assert.equal(render().props.href, "/gallery");
+    render().props.onPress();
+    assert.equal(gallery.initialIndex, 2);
+    gallery.onSelect(1);
+    assert.deepEqual(offsets.at(-1), {offset: 592, animated: false});
+    render().props.onPress();
+    assert.equal(gallery.initialIndex, 1);
+    images = [];
+    assert.equal(render(), null);
+    images = ["third", "first", "second"];
+    list().ref.current = {scrollToOffset: options => offsets.push(options)};
+    list().onContentSizeChange(3 * 592 - 8);
+    assert.deepEqual(offsets.at(-1), {offset: 1184, animated: false});
+    render().props.onPress();
+    assert.equal(gallery.initialIndex, 2);
+    images = ["first", "second"];
+    list().ref.current = {scrollToOffset: options => offsets.push(options)};
+    list().onContentSizeChange(2 * 592 - 8);
+    render().props.onPress();
+    assert.equal(gallery.initialIndex, 1);
+    assert.equal(offsets.at(-1).offset, 592);
+});
+
+test("Native gallery keeps paging, dismissal and saving in sync with zoom", async context => {
+    context.mock.timers.enable({apis: ["setTimeout"]});
+    const hooks = modalHooks();
+    const calls = [];
+    const element = (type, props) => ({type, props});
+    const {default: Gallery} = load("components/ImageGallery.tsx", {
+        react: {...hooks.react, memo: fn => fn, useCallback: fn => fn, useEffect() {}, useLayoutEffect() {}},
+        "react/jsx-runtime": {jsx: element, jsxs: element},
+        "expo-router": {Link: {AppleZoomTarget: "target"}, Stack: {Screen: "screen"}, router: {back: () => calls.push("back")}},
+        "react-native": {StyleSheet: {create: value => value}, FlatList: "list", ScrollView: "scroll",
+            useAnimatedValue: value => value, Animated: {View: "view", timing: () => ({start() {}})},
+            useWindowDimensions: () => ({width: 390, height: 800})},
+        "react-native-safe-area-context": {useSafeAreaInsets: () => ({left: 0, top: 0, bottom: 0, right: 0})},
+        "react-i18next": {useTranslation: () => ({t: key => key})}, "expo-symbols": {}, "expo-status-bar": {},
+        "@/context/localMode": {useGamePresentation: () => ({isLocal: true})}, "@/components/GalleryPhoto": {},
+        "@/context/theme": {useTheme: () => ({accent: "blue"})}, "@/hooks/useLocalScreenshots": {imageKey: value => value},
+        "@/services/galleryExport": {exportPhoto: async item => calls.push(item)},
+    });
+    const render = (images = ["first", "next"]) => hooks.render(() => Gallery({images, initialIndex: 0, onSelect: i => calls.push(i)}));
+    assert.ok(!findElement(render(["first"]), node => node.props?.testID === "image-gallery-footer"));
+    assert.ok(!findElement(render(["first"]), node => node.props?.testID === "image-gallery-position"));
+    const pages = () => findElement(render(), node => node.props?.pagingEnabled).props;
+    const canDismiss = () => findElement(render(), node => node.type === "screen").props.options.gestureEnabled;
+    assert.ok(findElement(render(), node => node.type === "target"));
+    const page = pages().renderItem({item: "first", index: 0});
+    const view = page.type(page.props).props;
+    assert.equal(view.maximumZoomScale, 5);
+    const zoom = [];
+    view.ref.current = {scrollResponderZoomTo: rect => zoom.push(rect)};
+    const tap = () => view.children.props.onPress({nativeEvent: {locationX: 195, locationY: 100}});
+    tap();
+    tap();
+    context.mock.timers.tick(300);
+    assert.equal(zoom[0].width, 130);
+    const footer = () => findElement(render(), node => node.props?.testID === "image-gallery-footer").props;
+    assert.equal(footer().accessibilityElementsHidden, false);
+    tap();
+    context.mock.timers.tick(300);
+    assert.equal(footer().accessibilityElementsHidden, true);
+    pages().renderItem({item: "first", index: 0}).props.onTap();
+    view.onScroll({nativeEvent: {zoomScale: 2}});
+    assert.equal(pages().scrollEnabled, false);
+    assert.equal(canDismiss(), false);
+    view.onScroll({nativeEvent: {zoomScale: 1}});
+    assert.equal(pages().scrollEnabled, true);
+    assert.equal(canDismiss(), true);
+    pages().onMomentumScrollEnd({nativeEvent: {contentOffset: {x: 390}}});
+    await findElement(render(), node => node.props?.accessibilityLabel === "gallery.save").props.onPress({nativeEvent: {}});
+    findElement(render(), node => node.props?.accessibilityLabel === "gallery.close").props.onPress();
+    assert.deepEqual(calls, [1, "next", "back"]);
 });
 
 test("Search hides results from the previous profile before the new catalog responds", async context => {
+    const urls = [];
+    const alerts = [];
     let activeSource = "cloud";
     let loggedIn = false;
     let refreshes = 0;
@@ -868,7 +1009,13 @@ test("Search hides results from the previous profile before the new catalog resp
             useMemo: callback => callback(),
         },
         "react/jsx-runtime": {Fragment: "fragment", jsx: element, jsxs: element},
-        "react-native": {TouchableOpacity: "button", StyleSheet: {create: value => value}},
+        "react-native": {
+            Linking: {openURL: async url => {
+                urls.push(url);
+                if (activeSource === "local") throw new Error("offline");
+            }},
+            Alert: {alert: key => alerts.push(key)},
+            TouchableOpacity: "button", StyleSheet: {create: value => value}},
         "expo-image": {},
         "expo-symbols": {},
         "expo-haptics": {ImpactFeedbackStyle: {Light: "light"}, impactAsync: async () => {}},
@@ -876,7 +1023,7 @@ test("Search hides results from the previous profile before the new catalog resp
         "expo-router/react-navigation": {useFocusEffect() {}},
         "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
         "@/components/ScreenViewport": {ScreenFlatList: "catalog"},
-        "@/components/GameLibraryList": {__esModule: true, default: "library"},
+        "@/components/GameLibraryList": {__esModule: true, default: "library"}, "@/components/CatalogGameCard": {},
         "@/constants/layout": {screenContent: {}},
         "@/constants/theme": {colors: {light: {}}},
         "@/context/localMode": {useLocalMode: () => ({activeSource, igdbConfigured: true})},
@@ -895,15 +1042,24 @@ test("Search hides results from the previous profile before the new catalog resp
     loggedIn = true;
     render();
     const catalog = () => findElement(render(), item => item.type === "catalog").props.data;
+    const openSource = async () => {
+        const list = findElement(render(), node => node.type === "catalog");
+        const link = findElement(list.props.ListHeaderComponent, node => node.props?.accessibilityRole === "link");
+        await link.props.onPress();
+    };
     const header = findElement(render(), item => item.type === "header").props.options;
-    await header.headerRight().props.onPress();
     header.headerSearchBarOptions.onChangeText({nativeEvent: {text: "game"}});
+    const hint = findElement(render(), node => node.type === "library").props.empty;
+    assert.equal(findElement(hint, node => node.props?.children === "ui.reset"), undefined);
+    findElement(hint, node => node.props?.onPress && findElement(node, child => child.props?.children === "search.hint")).props.onPress();
     context.mock.timers.enable({apis: ["setTimeout"]});
     render();
     const stopCloud = effect();
     context.mock.timers.tick(400);
     await Promise.resolve();
     assert.deepEqual(catalog(), [{id: 42}]);
+    await openSource();
+    assert.deepEqual(alerts, []);
 
     activeSource = "local";
     assert.deepEqual(catalog(), []);
@@ -920,8 +1076,162 @@ test("Search hides results from the previous profile before the new catalog resp
     context.mock.timers.tick(400);
     await Promise.resolve();
     assert.deepEqual(catalog(), [{id: "igdb-42"}]);
+    await openSource();
+    assert.deepEqual(urls, ["https://www.igdb.com", "https://www.igdb.com"]);
+    assert.deepEqual(alerts, ["settings.privacySupport.openError"]);
     stopLocal();
     assert.equal(effect(), undefined);
+});
+
+test("Sample groups and game details allow navigation without edit actions", context => {
+    const originalFrame = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = callback => callback();
+    context.after(() => {
+        if (originalFrame) globalThis.requestAnimationFrame = originalFrame;
+        else delete globalThis.requestAnimationFrame;
+    });
+    const hooks = modalHooks();
+    const jsx = (type, props) => ({type, props});
+    const {PLACEHOLDER_GAMES: games} = load("constants/PLACEHOLDER_GAMES.ts", {});
+    let canEditLibrary = false;
+    const routes = [];
+    const imports = {
+        react: {...hooks.react, useMemo: fn => fn()},
+        "react/jsx-runtime": {jsx, jsxs: jsx},
+        "react-native": {Pressable: "button", TextInput: "input", StyleSheet: {create: styles => styles}},
+        "react-native-screens/experimental": {SafeAreaView: "viewport"},
+        "expo-router": {
+            Stack: {Screen: "header"}, useRouter: () => ({push: value => routes.push(value)}),
+            useLocalSearchParams: () => ({game: JSON.stringify(games[0]), id: "group"}),
+            useSegments: () => ["(tabs)", "groups"],
+        },
+        "expo-image": {}, "expo-symbols": {},
+        "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
+        "@/context/localMode": {useGamePresentation: () => ({
+            canEditLibrary, isLocal: false, imageUrl: value => value, platformStyle: label => ({label}),
+        })},
+        "@/hooks/useCopy": {useCopy: () => ({})},
+        "@/hooks/useLocalScreenshots": {useLocalScreenshots: () => ({photos: []})},
+        "@/hooks/useUserGames": {useUserGames: () => ({games})},
+        "@/context/GroupsContext": {useGroups: () => ({
+            getGroupsForGame: () => [], groups: [{id: "group", name: "Sample"}], getGamesInGroup: () => [],
+        })},
+        "@/context/theme": {useTheme: () => ({theme: "light", themeColors: {}})},
+        "@/common/StatusCommons": statusCommons, "@/common/ProgressSources": progress,
+        "@/constants/layout": {screenContent: {}}, "@/constants/theme": {colors: {light: {}}},
+        "@/constants/navigationTheme": {useNavigationTheme: () => ({}), useGameDetailsOptions: () => ({})},
+        "@/components/ScreenViewport": {ScreenFlatList: "list"}, "@/components/ScreenshotCarousel": {},
+        "@/components/SortMenu": {}, "@/components/GameLibraryList": {__esModule: true, default: "list"}, "@/context/settings": {useSettings: () => ({compactCards: true, display: {collapseDetails: false}})},
+        "@/components/GameShareButton": {}, "@/components/ImageGallery": {},
+    };
+    const {default: Groups} = load("app/(tabs)/groups/_layout.tsx", imports);
+    const groupHooks = modalHooks();
+    const transitions = [];
+    const display = {showGroupSearch: true};
+    let reducedMotion = false;
+    const {default: Group} = load("app/(tabs)/groups/group-detail.tsx", {
+        ...imports, react: {...groupHooks.react, useMemo: fn => fn(), useCallback: fn => fn, useLayoutEffect: run => run()},
+        "react-native": {...imports["react-native"], LayoutAnimation: {
+            create: (...args) => args, configureNext: config => transitions.push(config),
+        }},
+        "react-native-reanimated": {useReducedMotion: () => reducedMotion},
+        "@/context/settings": {useSettings: () => ({compactCards: true, display})},
+    });
+    const renderGroup = () => {
+        groupHooks.render(Group);
+        return groupHooks.render(Group);
+    };
+    const {default: Details} = load("components/GameDetailsScreen.tsx", imports);
+    const action = tree => findElement(tree, node => node.type === "header").props.options.headerRight;
+    const empty = tree => findElement(tree, node => node.type === "list").props.empty;
+    assert.equal(action(Groups()), undefined);
+    const group = renderGroup();
+    const list = findElement(group, node => node.type === "list").props;
+    assert.equal(list.tab, "groups");
+    assert.equal(list.compact, true);
+    assert.deepEqual(list.games, []);
+    assert.equal(action(group), undefined);
+    assert.equal(empty(group), undefined);
+    const sample = hooks.render(Details);
+    assert.equal(action(sample), undefined);
+    assert.equal(findElement(sample, node => node.props?.notes).props.edit, undefined);
+    assert.equal(findElement(sample, node => node.props?.disabled && node.props.onPress), undefined);
+    const button = (tree, title) => findElement(tree, node => node.type === "button" &&
+        findElement(node, child => child.props?.children === title));
+    const toggle = button(sample, "gameDetails.detailsSection");
+    assert.equal(toggle.props.accessibilityState.expanded, true);
+    const series = findElement(sample, node => node.props?.series);
+    const timeline = series.type({...series.props, id: Number(series.props.id)});
+    const {seriesDestination} = load("utils/catalog.ts", {});
+    assert.deepEqual(seriesDestination([], 143613, true), {id: "igdb-143613", records: []});
+    const mirrored = {game_id: 143613, db_id: "mirror"};
+    const direct = {game_id: "igdb-143613", db_id: "direct"};
+    assert.deepEqual(seriesDestination([mirrored, direct], 143613, true).records, [mirrored, direct]);
+    assert.deepEqual(seriesDestination([mirrored, direct], 143613, false).records, [mirrored]);
+    assert.ok(findElement(timeline, node => node.props?.children?.includes?.("gameDetails.earlier")));
+    assert.ok(findElement(timeline, node => node.props?.children?.join?.("") === "Splatoon 2 · 2017"));
+    toggle.props.onPress();
+    assert.equal(button(hooks.render(Details), "gameDetails.detailsSection").props.accessibilityState.expanded, false);
+    button(timeline, "Splatoon 3").props.onPress();
+    assert.equal(routes[0].pathname, "/(tabs)/search/rawg-details");
+    assert.equal(JSON.parse(routes[0].params.game).id, "143613");
+    canEditLibrary = true;
+    assert.equal(typeof action(Groups()), "function");
+    assert.equal(typeof action(renderGroup()), "function");
+    assert.equal(typeof empty(renderGroup()).props.onPress, "function");
+    assert.equal(action(hooks.render(Details)), undefined);
+    games[0].db_id = "saved";
+    const saved = hooks.render(Details);
+    assert.equal(typeof action(saved), "function");
+    findElement(saved, node => node.props?.notes).props.edit();
+    assert.equal(routes[1].pathname, "/(modals)/modalEdit");
+    assert.equal(routes[1].params.target, "notes");
+    imports["@/context/GroupsContext"].useGroups = () => ({
+        groups: [{id: "group"}], getGamesInGroup: () => games.map(game => game.db_id ?? game.game_id),
+    });
+    const measure = height => findElement(renderGroup(), node => node.type === "viewport").props.children.props.onLayout({nativeEvent: {layout: {height}}});
+    const gamesList = () => findElement(renderGroup(), node => node.type === "list").props;
+    const search = () => findElement(gamesList().ListHeaderComponent, node => node.type === "input");
+    measure(510);
+    gamesList().onGridLayout({columns: gamesList().games.length, top: 275, height: 300});
+    assert.equal(search(), undefined);
+    gamesList().onGridLayout({columns: 2, top: 230, height: 152});
+    measure(600);
+    assert.equal(search(), undefined);
+    measure(510);
+    assert.ok(search());
+    gamesList().onGridLayout({columns: 2, top: 282, height: 152});
+    search().props.onChangeText("no match");
+    assert.equal(gamesList().games.length, 0);
+    assert.equal(search().props.value, "no match");
+    search().props.onChangeText("");
+    assert.ok(search());
+    const previousTransitions = transitions.length;
+    measure(700);
+    assert.equal(search(), undefined);
+    assert.equal(transitions.length, previousTransitions + 1);
+    assert.equal(transitions.at(-1)[2], "opacity");
+    reducedMotion = true;
+    measure(510);
+    search().props.onChangeText("no match");
+    display.showGroupSearch = false;
+    assert.equal(search(), undefined);
+    assert.equal(gamesList().games.length, games.length);
+    display.showGroupSearch = true;
+    assert.equal(search().props.value, "");
+    assert.equal(transitions.length, previousTransitions + 1);
+    gamesList().onGridLayout({columns: 2, top: 282, height: 360});
+    search().props.onChangeText("s");
+    measure(830);
+    assert.ok(gamesList().games.length > 0);
+    gamesList().onGridLayout({columns: 4, top: 282, height: 360});
+    assert.equal(search().props.value, "s");
+    search().props.onChangeText("");
+    assert.equal(search(), undefined);
+    for (const error of ["groups.loadError", "screens.localMode.storageError"]) {
+        imports["@/context/GroupsContext"].useGroups = () => ({groups: [], getGamesInGroup: () => [], error});
+        assert.ok(findElement(renderGroup(), node => node.props?.children === error));
+    }
 });
 
 test("A referenced IGDB game can only be added after its details load successfully", async () => {
@@ -930,6 +1240,10 @@ test("A referenced IGDB game can only be added after its details load successful
     let index = 0;
     const requests = [];
     const pushed = [];
+    let canEditLibrary = true;
+    let local = true;
+    let cloudId = "42";
+    let gallery = Promise.withResolvers();
     const title = "Hyrule Warriors: Age of Calamity";
     const {default: Details} = load("app/(tabs)/search/rawg-details.tsx", {
         "@/components/GameShareButton": {},
@@ -953,15 +1267,22 @@ test("A referenced IGDB game can only be added after its details load successful
         "expo-router": {
             Stack: {Screen: "screen"}, useRouter: () => ({push: value => pushed.push(value)}),
             useSegments: () => ["(tabs)", "search"],
-            useLocalSearchParams: () => ({game: JSON.stringify({id: "igdb-72", name: title})}),
+            useLocalSearchParams: () => ({game: JSON.stringify({id: local ? "igdb-72" : cloudId, name: title})}),
         },
         "expo-image": {},
         "expo-symbols": {},
         "react-i18next": {useTranslation: () => ({t: key => key})},
-        "@/context/localMode": {useGamePresentation: () => ({isLocal: true, imageUrl: value => value})},
+        "@/context/localMode": {useGamePresentation: () => ({isLocal: local, canEditLibrary, imageUrl: value => value})},
         "@/context/theme": {useTheme: () => ({themeColors: {text: "#FFFFFF"}})},
         "@/components/ImageGallery": {},
-        "@/services/gamesApi": {},
+        "@/services/gamesApi": {
+            getGameDetails: async id => {
+                if (id !== "42") throw Error("catalogRestricted");
+                return {id: 42, name: "Loaded first"};
+            },
+            getGameScreenshots: () => gallery.promise,
+            getGameSeries: async () => { throw Error("offline"); },
+        },
         "@/services/igdbApi": {
             getIgdbGame: () => new Promise((resolve, reject) => requests.push({resolve, reject})),
             getIgdbSeries: async () => [],
@@ -985,6 +1306,9 @@ test("A referenced IGDB game can only be added after its details load successful
         short_screenshots: [{image: "https://images.example/shot.jpg"}], igdb_rating: 86,
     });
     await Promise.resolve();
+    canEditLibrary = false;
+    assert.equal(button(render(), "addGame.title"), undefined);
+    canEditLibrary = true;
     const loaded = render();
     const heading = findElement(loaded, node => node.props?.accessibilityRole === "header");
     assert.equal(heading.props.children, title);
@@ -996,6 +1320,32 @@ test("A referenced IGDB game can only be added after its details load successful
     assert.equal(game.releaseDate, "2018-02-03");
     assert.equal(game.publisher, "Studio");
     assert.deepEqual(game.screenshot_urls, ["https://images.example/shot.jpg"]);
+
+    local = false;
+    render();
+    await new Promise(resolve => setImmediate(resolve));
+    const waiting = render();
+    assert.equal(findElement(waiting, node => node.props?.accessibilityRole === "header").props.children, "Loaded first");
+    assert.equal(button(waiting, "addGame.title"), undefined);
+    gallery.resolve([null, {image: "https://images.example/cloud.jpg"}]);
+    await new Promise(resolve => setImmediate(resolve));
+    button(render(), "addGame.title").props.onPress();
+    assert.deepEqual(JSON.parse(pushed.at(-1).params.game).screenshot_urls, ["https://images.example/cloud.jpg"]);
+    for (cloudId of ["43", "44"]) {
+        if (cloudId === "44") gallery = Promise.withResolvers();
+        render();
+        await new Promise(resolve => setImmediate(resolve));
+        gallery.resolve([{image: "https://images.example/late.jpg"}]);
+        await new Promise(resolve => setImmediate(resolve));
+        const blocked = render();
+        assert.equal(blocked.type, "viewport");
+        assert.equal(blocked.props.children.props.children, "gameDetails.notFound");
+        assert.equal(findElement(blocked, node => node.props?.images || node.props?.options), undefined);
+    }
+    cloudId = "42";
+    render();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(button(render(), "addGame.title"));
 });
 
 test("A local game edit saves by database ID when the catalog ID is empty", async () => {
@@ -1022,16 +1372,16 @@ test("A local game edit saves by database ID when the catalog ID is empty", asyn
         "@/context/theme": {useTheme: () => ({themeColors: {}})},
         "@/components/AccountModal": {},
         "@/components/SelectMenu": {},
-        "@/hooks/useUserGames": {useUserGames: () => ({updateGame: async (...args) => updates.push(args)})},
+        "@/hooks/useUserGames": {useUserGames: () => ({games: [{db_id: "local-id", game_id: "", title: "Mirrored game"}], updateGame: async (...args) => updates.push(args)})},
         "@/context/GroupsContext": {useGroups: () => ({groups: [{id: "old-group"}, {id: "new-group"}], getGroupsForGame: () => memberships})},
         "@/common/StatusCommons": statusCommons,
         "@/common/ProgressSources": {PROGRESS_MODES: []},
     });
     for (const id of ["old-group", "new-group"]) {
-        findElement(hooks.render(ModalEdit), node => node.key === id).props.onPress();
+        findElement(hooks.render(() => renderEditor(ModalEdit)), node => node.key === id).props.onPress();
     }
     memberships.push({id: "late-group"});
-    await findElement(hooks.render(ModalEdit), node => node.props?.accessibilityLabel === "editGame.saveA11y").props.onPress();
+    await findElement(hooks.render(() => renderEditor(ModalEdit)), node => node.props?.accessibilityLabel === "editGame.saveA11y").props.onPress();
     await Promise.resolve();
     assert.equal(updates[0][0], "local-id");
     assert.equal(updates[0][1].status, undefined);
@@ -1047,7 +1397,7 @@ test("Editing a deleted cloud game explains the failure without updating groups"
     const {default: ModalEdit} = load("app/(modals)/modalEdit.tsx", {
         "@/components/LocalGamePhotos": {__esModule: true, default: "photos"},
         "@/constants/layout": load("constants/layout.ts", {"react-native": {StyleSheet: {create: value => value}}}),
-        react: {useState: value => [value === null ? [] : value?.title === "Game" ? {...value, notes: "edited"} : value, () => {}]},
+        react: {useState: value => [value === null ? [] : value?.title === "Game" && !value.db_id ? {...value, notes: "edited"} : value, () => {}]},
         "react/jsx-runtime": {jsx: element, jsxs: element},
         "react-native": {Alert: {alert: (...args) => alerts.push(args)}, Platform: {OS: "test"}, StyleSheet: {create: value => value}},
         "expo-router": {
@@ -1059,7 +1409,7 @@ test("Editing a deleted cloud game explains the failure without updating groups"
         "@/context/localMode": {useLocalMode: () => ({activeSource: "cloud"})},
         "@/context/theme": {useTheme: () => ({themeColors: {}})},
         "@/components/AccountModal": {}, "@/components/SelectMenu": {},
-        "@/hooks/useUserGames": {GameNotFoundError, useUserGames: () => ({updateGame: async () => { throw new GameNotFoundError(); }})},
+        "@/hooks/useUserGames": {GameNotFoundError, useUserGames: () => ({games: [{db_id: "deleted", title: "Game"}], updateGame: async () => { throw new GameNotFoundError(); }})},
         "@/context/GroupsContext": {useGroups: () => ({
             groups: [], getGroupsForGame: () => [{id: "old-group"}],
             removeGameFromGroup: () => assert.fail("Changed groups for a deleted game"),
@@ -1067,7 +1417,7 @@ test("Editing a deleted cloud game explains the failure without updating groups"
         "@/common/StatusCommons": statusCommons,
         "@/common/ProgressSources": {PROGRESS_MODES: []},
     });
-    await findElement(ModalEdit(), node => node.props?.accessibilityLabel === "editGame.saveA11y").props.onPress();
+    await findElement(renderEditor(ModalEdit), node => node.props?.accessibilityLabel === "editGame.saveA11y").props.onPress();
     assert.equal(alerts.length, 1);
     assert.deepEqual(alerts[0].slice(0, 2), ["gameDetails.notFound", "editGame.gameRemoved"]);
     alerts[0][2][0].onPress();
@@ -1089,6 +1439,7 @@ test("Cloud client starts lazily and its transport is unavailable in local mode"
         "@/context/settings": {isCloudSourceAvailable: () => active},
         "./authSession": {},
         "@react-native-async-storage/async-storage": {},
+        "./sessionStorage": {},
         "@/constants/env": {SUPABASE_URL: "https://test.invalid", SUPABASE_ANON_KEY: "fake"},
     });
     assert.equal(created, 0);
@@ -1141,6 +1492,73 @@ function mountLocalMode(local, storage, settings, auth = {}, mirror = {}) {
         return {provider, app: app.props.children, mode: props.value};
     };
 }
+
+test("Only a local profile or an authenticated cloud session enables library edits", () => {
+    const {data, storage} = fixture();
+    const settings = {activeSource: "cloud", localModeEnabled: true};
+    const auth = {phase: "guest", knownCloudUserId: "previous"};
+    const render = mountLocalMode(data, storage, settings, auth);
+    assert.equal(render().mode.canEditLibrary, false);
+    settings.activeSource = "local";
+    assert.equal(render().mode.canEditLibrary, true);
+    settings.activeSource = "cloud";
+    auth.phase = "ready";
+    auth.session = {user: {id: "current"}};
+    assert.equal(render().mode.canEditLibrary, true);
+    auth.session = null;
+    assert.equal(render().mode.canEditLibrary, false);
+});
+
+test("Sample games use IGDB images and keep their group memberships in both languages", () => {
+    const {PLACEHOLDER_GAMES: games} = load("constants/PLACEHOLDER_GAMES.ts", {});
+    const {MOCK_GAME_GROUPS: links} = load("constants/PLACEHOLDER_GROUPS.TSX.ts", {});
+    for (const link of links) assert.ok(games.some(item => item.game_id === link.game_id));
+    for (const item of games) {
+        assert.equal(item.db_id, undefined);
+        assert.ok(item.screenshot_urls.length > 0);
+        const seriesImages = (item.series ?? []).map(entry => entry.background_image);
+        for (const url of [item.image_url, ...item.screenshot_urls, ...seriesImages]) {
+            assert.equal(new URL(url).origin, "https://images.igdb.com");
+        }
+    }
+    const splatoon = games.find(item => item.title === "Splatoon 2");
+    assert.deepEqual(splatoon.series.map(entry => entry.id), [143613, 7335]);
+    assert.ok(Date.parse(splatoon.releaseDate) > Date.parse(splatoon.series[1].released));
+    assert.ok(Date.parse(splatoon.releaseDate) < Date.parse(splatoon.series[0].released));
+    for (const labels of [require("../translations/hr.json"), require("../translations/en.json")]) {
+        assert.equal(labels.search.placeholderDB, labels.screens.localMode.igdbSearchPlaceholder);
+        assert.match(labels.search.placeholderDB, /IGDB/);
+        assert.match(labels.home.sample, /Gamenote.*Gamenote/);
+        assert.ok(labels.home.openProfile);
+    }
+});
+
+test("Account deletion blocks pending and new mirror writes without deleting local copies", async () => {
+    const {data, storage} = fixture();
+    await data.addLocalGame(game("Local"));
+    await data.addLocalGame(game("Copy"));
+    const {editLocalDocument} = data;
+    await editLocalDocument(doc => {
+        doc.mirrors = {user: {enabled: true, games: {source: {id: doc.games[1].db_id, version: "v1"}}, groups: {}, links: {}}};
+    });
+    let requests = 0;
+    let isCurrent;
+    const mode = mountLocalMode(data, storage, {activeSource: "cloud", localModeEnabled: true},
+        {phase: "ready", session: {user: {id: "user"}}}, {
+            syncLocalMirror: async (_, check) => { requests++; isCurrent = check; },
+        })().mode;
+    await mode.syncNow();
+    assert.equal(isCurrent(), true);
+    const resume = mode.pauseMirrorForDeletion("user");
+    assert.equal(isCurrent(), false);
+    await mode.syncNow();
+    assert.equal(requests, 1);
+    assert.deepEqual(data.getLocalState().document.games.map(item => item.title), ["Local", "Copy"]);
+    resume();
+    await mode.syncNow();
+    assert.equal(requests, 2);
+    assert.equal(isCurrent(), true);
+});
 
 test("Profile changes let pending mirror reads finish and isolate forms during cloud authentication", async () => {
     const {data, storage} = fixture();
@@ -1209,6 +1627,7 @@ test("Enabling local settings gives access to recovery without loading the damag
     const settings = {localModeEnabled: false, setLocalModeEnabled: async enabled => { settings.localModeEnabled = enabled; }};
     let page;
     const {default: Settings} = load("app/settings.tsx", {
+        "@/hooks/useCopy": {useCopy: () => ({})},
         "@/context/auth": {useAuth: () => ({})}, "@/services/localPhotos": {},
         react: {useState: value => [value, () => {}], useEffect() {}},
         "react/jsx-runtime": {jsx: element, jsxs: element},
@@ -1221,7 +1640,7 @@ test("Enabling local settings gives access to recovery without loading the damag
         "@/services/localData": {loadLocalData: async () => { throw new Error("localDocument"); }},
     });
     await findElement(Settings(), node => node.props?.accessibilityLabel === "settings.localMode.enable").props.onValueChange(true);
-    findElement(Settings(), node => node.type === "pressable").props.onPress();
+    findElement(Settings(), node => node.type === "pressable" && findElement(node, item => item.props?.children === "settings.localMode.settings")).props.onPress();
     assert.equal(page, "/settings/local-mode");
 });
 
@@ -1263,6 +1682,10 @@ test("The local-mode switch opens credential setup once and restores the selecte
         return {render, isCloudSourceAvailable};
     }
     const accountFree = await mount();
+    assert.deepEqual(accountFree.render().display, {collapseDetails: false, genreText: false, showGroupSearch: true});
+    accountFree.render().setDisplayOption("showGroupSearch", false);
+    for (const key of ["collapseDetails", "genreText"]) accountFree.render().setDisplayOption(key, true);
+    assert.deepEqual((await mount()).render().display, {collapseDetails: true, genreText: true, showGroupSearch: false});
     assert.equal(accountFree.render().claimLocalModeOnboarding(), false);
     await accountFree.render().activateLocalMode();
     assert.equal(accountFree.render().activeSource, "local");
@@ -1477,7 +1900,7 @@ test("A standalone VACUUM export is shared by file URL and can restore the full 
             if (cancel) return {canceled: true};
             const copy = join(directory, "picked.db");
             copyFileSync(file, copy);
-            return {canceled: false, assets: [{uri: pathToFileURL(copy).href, name: "Files.db"}]};
+            return {canceled: false, assets: [{uri: pathToFileURL(copy).href, name: "Files.db", size: readFileSync(copy).length}]};
         }},
         "expo-sqlite": {openDatabaseAsync: async (name, options, folder) => sqlite(join(fileURLToPath(folder), name))},
     });
@@ -1690,10 +2113,12 @@ function photo(value) {
 
 async function photosFor(data, gameId) {
     const photos = [];
-    await data.readLocalScreenshots(gameId, async (id, bytes) => {
+    const signal = new AbortController().signal;
+    for (const {id} of await data.screenshotIds(gameId)) {
+        const bytes = await data.readScreenshot(gameId, id, data.photoVersion(gameId), signal);
         assert.ok(bytes instanceof Uint8Array);
         photos.push(bytes[2]);
-    }, new AbortController().signal);
+    }
     return photos;
 }
 
@@ -2215,7 +2640,7 @@ test("Local health check catches broken foreign keys without changing the databa
 test("Cloud add and edit share a centered form and native numeric keyboard actions", () => {
     const title = "Hyrule Warriors: Age of Calamity";
     const add = gameModal({}, undefined, "cloud");
-    add.params.game = JSON.stringify({title});
+    add.params.game = JSON.stringify({title, game_id: "42"});
     const edit = gameModal({}, {title, db_id: "cloud-id"}, "cloud");
     for (const modal of [add, edit]) {
         const tree = modal.render();
@@ -2242,8 +2667,14 @@ test("Cloud add and edit share a centered form and native numeric keyboard actio
         row.props.onLayout({nativeEvent: {layout: {y: 300}}});
         hours.props.onFocus();
         assert.deepEqual(offsets, [100 + 300 - 12 - 96]);
-        const progress = findElement(scroll, node => node.props?.accessibilityLabel === "editGame.achievementsLabel");
-        const total = findElement(scroll, node => node.props?.accessibilityLabel === "ui.total");
+        const achievements = section.props.children.find(child => child?.props?.children?.[0]?.props?.children === "editGame.achievementsLabel");
+        const pair = achievements.props.children[1];
+        for (const part of [achievements, pair]) {
+            assert.equal(part.props.style.flexDirection, "row");
+            assert.notEqual(part.props.style.flexWrap, "wrap");
+        }
+        const progress = findElement(pair, node => node.props?.accessibilityLabel === "editGame.achievementsLabel");
+        const total = findElement(pair, node => node.props?.accessibilityLabel === "ui.total");
         const focused = [];
         total.props.ref({focus: () => focused.push("total")});
         hours.props.ref({focus: () => focused.push("hours")});
@@ -2344,10 +2775,12 @@ test("Hour shortcuts preserve the decimal part through save", async () => {
     assert.equal(findElement(edit.render(), node => node.props?.keyboardType === "decimal-pad").props.value, "17,14");
 });
 
-test("A delayed group refresh preserves untouched additions and removals during editing", async () => {
+async function checkGroupEdit(activeSource, rename = false) {
     const hooks = modalHooks();
     const jsx = (type, props) => ({type, props});
     let ids = ["a", "removed"];
+    let groups = [];
+    let metadata;
     let changes;
     const {default: Group} = load("app/(modals)/modalEditGroups.tsx", {
         react: hooks.react, "react/jsx-runtime": {jsx, jsxs: jsx},
@@ -2355,44 +2788,69 @@ test("A delayed group refresh preserves untouched additions and removals during 
         "expo-router": {useRouter: () => ({}), useLocalSearchParams: () => ({group: JSON.stringify({id: "g", name: "Test"})})},
         "expo-symbols": {}, "expo-haptics": {}, "@/components/SelectMenu": {}, "@/constants/layout": {screenContent: {}},
         "react-i18next": {useTranslation: () => ({t: key => key})},
-        "@/context/localMode": {useLocalMode: () => ({activeSource: "local"})},
+        "@/context/localMode": {useLocalMode: () => ({activeSource})},
         "@/context/theme": {useTheme: () => ({themeColors: {}})},
         "@/hooks/useUserGames": {useUserGames: () => ({games: []})},
         "@/context/GroupsContext": {useGroups: () => ({
-            getGamesInGroup: () => ids,
-            updateGroup: async (_, __, delta) => { changes = delta; },
+            groups, isLoading: !groups.length, getGamesInGroup: () => ids,
+            updateGroup: async (_, patch, delta) => { metadata = patch; changes = delta; },
+            membershipOperations: (field, id, add, remove) => {
+                assert.equal(field, "group_id");
+                assert.equal(id, "g");
+                return [async () => { changes = {add, remove}; }];
+            },
         })},
     });
-    const row = id => hooks.render(Group).props.renderItem({item: {db_id: id, title: id}});
+    const render = () => hooks.render(() => renderEditor(Group));
+    assert.equal(render().props.ListHeaderComponent, undefined);
+    groups = [{id: "g", name: "Current", type: "collection", rating: 2}];
+    const name = () => findElement(render().props.ListHeaderComponent, node => node.props?.onChangeText).props;
+    assert.equal(name().value, "Current");
+    const row = id => render().props.renderItem({item: {db_id: id, title: id}});
     row("b").props.onPress();
     row("a").props.onPress();
     row("a").props.onPress();
     ids = ["a", "c"];
     assert.ok(findElement(row("c"), node => node.props?.name === "checkmark"));
-    const footer = hooks.render(Group).props.ListFooterComponent;
+    if (rename) name().onChangeText(" My group ");
+    groups = [{id: "g", name: "Renamed", type: "trilogy", rating: 4}];
+    assert.equal(name().value, rename ? " My group " : "Renamed");
+    const footer = render().props.ListFooterComponent;
     await findElement(footer, node => node.props?.accessibilityLabel === "editGroup.saveA11y").props.onPress();
+    if (rename) assert.deepEqual(metadata, {name: "My group"});
+    else if (activeSource === "cloud") assert.equal(metadata, undefined);
+    else assert.deepEqual(metadata, {});
     assert.deepEqual(changes, {add: ["b"], remove: []});
-});
+}
+
+test("A delayed group refresh preserves untouched additions and removals during editing", () => checkGroupEdit("local"));
+test("Promjena članstva u cloudu preskače upis grupe", () => checkGroupEdit("cloud"));
+test("Preimenovanje grupe ne vraća zastarjelu ocjenu i vrstu", () => checkGroupEdit("cloud", true));
 
 test("Reverting sharing to none disables both Save and the dirty guard after entering a name", async () => {
     const hooks = modalHooks();
-    const jsx = (type, props) => ({type, props});
+    const jsx = (type, props, key) => ({type, props, key});
     let dirty;
     let mounted = false;
-    const {default: Sharing} = load("app/(modals)/shareProfileModal.tsx", {
+    let userId = "user";
+    const {default: Modal} = load("app/(modals)/shareProfileModal.tsx", {
         react: {...hooks.react, useEffect: effect => { if (!mounted) effect(); }},
         "react/jsx-runtime": {jsx, jsxs: jsx},
         "react-native": {StyleSheet: {create: styles => styles}, Keyboard: {dismiss() {}}},
         "expo-router": {Stack: {}, useRouter: () => ({}), usePreventRemove: value => { dirty = value; }},
         "expo-symbols": {}, "expo-haptics": {}, "expo-clipboard": {},
         "react-i18next": {useTranslation: () => ({t: key => key})},
-        "@/context/auth": {useAuth: () => ({user: {id: "user"}})},
+        "@/context/auth": {useAuth: () => ({user: {id: userId}})},
         "@/context/settings": {useSettings: () => ({})},
         "@/context/theme": {useTheme: () => ({themeColors: {}})},
         "@/common/StatusCommons": statusCommons, "@/components/AccountModal": {ModalInput: "input"},
         "@/services/libraryShare": {SHARE_SCOPES: ["none", "library"], publicProfileUrl: () => "",
             loadShareSettings: async () => ({share_scope: "none", username: ""})},
     });
+    const Sharing = () => {
+        const form = Modal();
+        return form.type(form.props);
+    };
     hooks.render(Sharing);
     mounted = true;
     await Promise.resolve();
@@ -2406,6 +2864,11 @@ test("Reverting sharing to none disables both Save and the dirty guard after ent
     assert.equal(dirty, false);
     assert.equal(findElement(view, node => node.props?.label === "common.saveChanges").props.disabled, true);
     assert.equal(findElement(view, node => node.type === "input"), undefined);
+    assert.ok(findElement(view, node => node.props?.children === "libraryShare.scopeHint"));
+    assert.ok(findElement(view, node => node.props?.children === "libraryShare.statsCategory"));
+    const firstKey = Modal().key;
+    userId = "other";
+    assert.notEqual(Modal().key, firstKey);
 });
 
 test("A preference failure after SQLite reset reports partial success and publishes the empty profile", async () => {
@@ -2418,4 +2881,494 @@ test("A preference failure after SQLite reset reports partial success and publis
     assert.equal(screen.alert(), "screens.localMode.preferencesError");
     assert.equal(data.getLocalState().document.games.length, 0);
     assert.equal((await data.loadLocalData()).games.length, 0);
+});
+
+test("Mirror follows shortened pages for all tables and preserves local photos, edits and links", async () => {
+    const {data, reopen} = fixture();
+    const local = await data.addLocalGame(game("Independent"));
+    const ids = Array.from({length: 600}, (_, i) => String(i).padStart(3, "0"));
+    const rows = {
+        games: ids.map(id => ({id, title: "Game " + id, game_api_id: id})),
+        groups: ids.map(id => ({id, name: "Group " + id})),
+        game_groups: ids.map(id => ({id, game_id: id, group_id: id})),
+    };
+    let limit = 500;
+    const mirror = mirrorFixture(data, async (table, cursor, size) => {
+        const remaining = rows[table].filter(row => row.id > cursor);
+        const cap = cursor && limit === 250 ? 125 : limit;
+        return {data: remaining.slice(0, Math.min(cap, size)), count: remaining.length, error: null};
+    });
+    await mirror.syncLocalMirror("my-account", () => true, {name: "Cloud"});
+    const before = await data.loadLocalData();
+    const last = before.mirrors["my-account"].games["599"].id;
+    await data.updateLocalGame(last, {notes: "My notes"}, undefined, {poster: photo(8), added: [photo(9)], removed: []});
+    for (limit of [250, 500]) {
+        await mirror.syncLocalMirror("my-account", () => true);
+        const restarted = reopen();
+        const doc = await restarted.loadLocalData();
+        assert.equal(doc.games.length, 601);
+        assert.equal(doc.groups.length, 600);
+        assert.equal(doc.game_groups.length, 600);
+        assert.equal(doc.games[0].db_id, local.db_id);
+        assert.equal(doc.games.find(g => g.db_id === last).notes, "My notes");
+        assert.ok(doc.game_groups.some(link => link.game_id === last && link.group_id === doc.mirrors["my-account"].groups["599"].id));
+        assert.deepEqual(await posterFor(restarted, last), await photo(8).bytes());
+        assert.deepEqual(await photosFor(restarted, last), [9]);
+    }
+});
+
+test("Mirror rejects incomplete or inconsistent results without committing any table", async () => {
+    const {data, db, saved} = fixture();
+    const games = [{id: "a", title: "First"}, {id: "b", title: "Last"}];
+    let fault;
+    const mirror = mirrorFixture(data, async (table, cursor, size) => {
+        if (table === "groups") return {data: [{id: "group", name: fault || "Original"}]};
+        if (table === "game_groups") return {data: fault === "link" ? [{id: "link", game_id: "missing", group_id: "group"}] : []};
+        if (size === Infinity) {
+            if (fault === "confirmation failed") return {error: new Error("offline")};
+            return {data: games};
+        }
+        if (fault === "empty") return {data: [], count: 0};
+        if (fault === "missing count") return {data: games, count: null};
+        if (fault === "short" || fault === "confirmation failed") return {data: [games[0]], count: 1};
+        if (!cursor) return {data: [games[0]], count: 2};
+        if (fault === "offline") return {error: new Error("offline")};
+        if (fault === "duplicate") return {data: [games[0]], count: 1};
+        if (fault === "stalled") return {data: [], count: 1};
+        if (fault === "changed count") return {data: [games[1]], count: 2};
+        return {data: [games[1]], count: 1};
+    });
+    await mirror.syncLocalMirror("my-account", () => true, {name: "Cloud"});
+    const previous = await saved();
+    const writes = db.transactionCount();
+    for (fault of ["empty", "missing count", "short", "offline", "duplicate", "stalled", "changed count", "link", "confirmation failed"]) {
+        await assert.rejects(mirror.syncLocalMirror("my-account", () => true, undefined, true), /mirrorIncomplete|offline/, fault);
+        assert.equal(db.transactionCount(), writes);
+        assert.deepEqual(await saved(), previous);
+    }
+});
+
+test("Mirror checks missing cached IDs against the server and applies confirmed deletions only", async () => {
+    const {data, saved} = fixture();
+    const cached = [game("Cached", {db_id: "original"})];
+    let remote = [{id: "original"}];
+    const mirror = mirrorFixture(data, async table => ({data: table === "games" ? remote : []}), cached);
+    await mirror.syncLocalMirror("my-account", () => true, {name: "Cloud"});
+    cached.length = 0;
+    await assert.rejects(mirror.syncLocalMirror("my-account", () => true), /mirrorIncomplete/);
+    assert.equal((await saved()).games.length, 1);
+    remote = [];
+    await mirror.syncLocalMirror("my-account", () => true);
+    assert.equal((await saved()).games.length, 0);
+});
+
+test("Mirror handles exact page boundaries and confirmed bulk deletions", async () => {
+    const {data, saved} = fixture();
+    const rows = Array.from({length: 600}, (_, i) => ({id: String(i).padStart(3, "0"), title: "Game " + i}));
+    let count = 0;
+    const mirror = mirrorFixture(data, async (table, cursor, size) => {
+        if (table !== "games") return {data: []};
+        const remaining = rows.slice(0, count).filter(row => row.id > cursor);
+        return {data: remaining.slice(0, size), count: remaining.length};
+    });
+    await mirror.syncLocalMirror("my-account", () => true, {name: "Cloud"});
+    for (count of [1, 249, 250, 499, 500, 501, 600, 0]) {
+        await mirror.syncLocalMirror("my-account", () => true);
+        assert.equal((await saved()).games.length, count);
+    }
+});
+
+test("Zrcaljenje čuva različita polja i odbija sukob na istom polju", async () => {
+    const {data, reopen} = fixture();
+    const original = await data.addLocalGame(game("Version", {rating: 2, notes: "old"}));
+    await data.updateLocalGame(original.db_id, {rating: 4});
+    await data.updateLocalGame(original.db_id, {notes: "new"}, undefined, undefined, original);
+    await assert.rejects(data.updateLocalGame(original.db_id, {rating: 1}, undefined, undefined, original), /localConflict/);
+    const [saved] = (await reopen().loadLocalData()).games;
+    assert.equal(saved.rating, 4);
+    assert.equal(saved.notes, "new");
+});
+
+test("Brisanje prve od 5000 igara i dodavanje grupe mijenjaju po jedan redak", async () => {
+    const doc = legacyDocument();
+    doc.games = Array.from({length: 5000}, (_, i) => game("Game " + i, {db_id: String(i), notes: "x".repeat(500)}));
+    const {data, db, reopen} = fixture(JSON.stringify(doc));
+    await data.loadLocalData();
+    const total = () => db.db.prepare("SELECT total_changes() AS n").get().n;
+    const before = total();
+    await data.deleteLocalGame("0");
+    assert.equal(total() - before, 1);
+    const created = await data.createLocalGroup({name: "New", rating: null, type: "collection"});
+    assert.equal(total() - before, 2);
+    const again = reopen();
+    const added = await again.addLocalGame(game("End"));
+    const saved = await reopen().loadLocalData();
+    assert.deepEqual(saved.games.map(item => item.db_id), [...doc.games.slice(1).map(item => item.db_id), added.db_id]);
+    assert.deepEqual(saved.groups.map(item => item.id), [created.id, "group"]);
+});
+
+test("Neispravne IGDB vjerodajnice ne zamjenjuju spremljene, uklanjanje prekida zahtjev", async context => {
+    let saved = JSON.stringify({clientId: "old", clientSecret: "saved"});
+    const api = load("services/igdbApi.ts", {"expo-secure-store": {
+        getItemAsync: async () => saved,
+        setItemAsync: async (_, value) => { saved = value; },
+        deleteItemAsync: async () => { saved = null; },
+    }});
+    const ready = Promise.withResolvers();
+    context.mock.method(globalThis, "fetch", async (url, init) => {
+        if (url.includes("twitch")) {
+            if (init.body.includes("wrong")) return new Response(null, {status: 401});
+            return Response.json({access_token: "token", expires_in: 600});
+        }
+        ready.resolve();
+        return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(Error("cancel"))));
+    });
+    await assert.rejects(api.saveIgdbCredentials("wrong", "pair"), /igdbCredentials/);
+    assert.equal(JSON.parse(saved).clientId, "old");
+    const result = assert.rejects(api.searchIgdbGames("game"), /cancel/);
+    await ready.promise;
+    await api.removeIgdbCredentials();
+    await result;
+    assert.equal(saved, null);
+    assert.equal(await api.hasIgdbCredentials(), false);
+});
+
+test("Nedostatak prostora za izvoz ne otvara dijeljenje", async () => {
+    const {data, fileSystem} = fixture();
+    const backup = load("services/localBackup.ts", {
+        "@/services/localData": data, "@/services/localDatabase": {}, "expo-sqlite": {},
+        "expo-document-picker": {}, "react-native": {Share: {share: assert.fail}},
+        "expo-file-system/legacy": {...fileSystem, getFreeDiskStorageAsync: async () => 0},
+    });
+    await assert.rejects(backup.exportBackup(), /space/);
+});
+
+test("Dekoder odbija nečitljiv JPEG i uklanja privremenu sliku", async () => {
+    let deleted = 0;
+    const {verifyPhoto} = load("services/backupPhoto.ts", {
+        expo,
+        "expo-file-system": {Paths: {cache: ""}, File: class {
+            exists = true;
+            async write() {}
+            delete() { deleted++; }
+        }},
+        "expo-image-manipulator": {ImageManipulator: {manipulate: () => ({
+            renderAsync: async () => { throw Error("decode"); }, release() {},
+        })}},
+    });
+    await assert.rejects(verifyPhoto(Uint8Array.of(255, 216)), /localBackup/);
+    await assert.rejects(verifyPhoto(await photo(3).bytes()), /decode/);
+    assert.equal(deleted, 1);
+});
+
+function galleryFixture(data, write) {
+    let removed = 0;
+    let hooks;
+    const {default: GalleryPhoto} = load("components/GalleryPhoto.tsx", {
+        react: {
+            useRef: value => hooks.react.useRef(value),
+            useState: initial => hooks.react.useState(initial),
+            useEffect(effect, deps) {
+                const state = hooks.react.useRef({}).current;
+                if (state.deps && deps.every((value, i) => value === state.deps[i])) return;
+                state.cleanup?.();
+                state.deps = deps;
+                state.cleanup = effect();
+                hooks.cleanups.add(state);
+            },
+        },
+        "react/jsx-runtime": {jsx: (type, props) => ({type, props})},
+        "react-native": {Pressable: "button", View: "view", StyleSheet: {create: styles => styles}},
+        "react-i18next": {useTranslation: () => ({t: key => key})},
+        "expo-symbols": {}, "expo-image": {Image: "image"},
+        "expo-file-system": {Paths: {cache: ""}, File: class {
+            uri = "file:///test.jpg";
+            write = write;
+        }},
+        "@/services/localData": data, "@/services/localPhotos": {removeCachedPhoto: () => removed++},
+    });
+    function mount(props) {
+        const instance = {...modalHooks(), cleanups: new Set()};
+        const render = () => {
+            hooks = instance;
+            return hooks.render(() => GalleryPhoto(props));
+        };
+        render();
+        return {render, unmount: () => { for (const state of instance.cleanups) state.cleanup?.(); }};
+    }
+    return {mount, removed: () => removed};
+}
+
+test("Galerija od 100 slika dijeli vidljivi JPEG i dopušta upis tijekom pripreme", {timeout: 5000}, async () => {
+    const {data} = fixture();
+    const record = await data.addLocalGame(game("Gallery"), [], {added: Array.from({length: 100}, (_, i) => photo(i)), removed: []});
+    const ids = await data.screenshotIds(record.db_id);
+    assert.equal(ids.length, 100);
+    const item = {id: ids[1].id, gameId: record.db_id, version: data.photoVersion(record.db_id), key: "shared"};
+    const writes = [];
+    const ready = Promise.withResolvers();
+    const gallery = galleryFixture(data, async bytes => {
+        writes.push(bytes[2]);
+        await ready.promise;
+    });
+    const first = gallery.mount({item});
+    const second = gallery.mount({item});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(writes, [1]);
+    await data.updateLocalGame(record.db_id, {rating: 4});
+    assert.equal((await data.loadLocalData()).games[0].rating, 4);
+    ready.resolve(undefined);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(first.render().props.source.uri, "file:///test.jpg");
+    first.unmount();
+    assert.equal(gallery.removed(), 0);
+    second.unmount();
+    await Promise.resolve();
+    assert.equal(gallery.removed(), 1);
+    await data.deleteLocalProfile();
+    assert.equal(await data.readScreenshot(item.gameId, item.id, item.version, new AbortController().signal), undefined);
+});
+
+test("Galerija ponavlja neuspjeli JPEG samo za odabranu sliku", async () => {
+    const {data} = fixture();
+    const record = await data.addLocalGame(game("Retry"), [], {added: [photo(7)], removed: []});
+    const [{id}] = await data.screenshotIds(record.db_id);
+    const item = {id, gameId: record.db_id, version: data.photoVersion(record.db_id), key: "failed"};
+    let attempts = 0;
+    const gallery = galleryFixture(data, async () => {
+        if (++attempts === 1) throw Error("disk");
+    });
+    let failures = 0;
+    const full = gallery.mount({item, onFailure: () => failures++});
+    const editor = gallery.mount({item});
+    const thumbnail = gallery.mount({item, button: {onPress: assert.fail}});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(failures, 1);
+    assert.equal(full.render().type, "image");
+    assert.equal(editor.render().props.accessibilityLabel, "gallery.retry");
+    const retry = thumbnail.render();
+    assert.equal(retry.props.accessibilityLabel, "gallery.retry");
+    retry.props.onPress();
+    thumbnail.render();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(thumbnail.render().props.children.props.source.uri, "file:///test.jpg");
+    assert.equal(editor.render().props.accessibilityLabel, "gallery.retry");
+    assert.equal(attempts, 2);
+    const url = "https://example.org/photo.jpg";
+    const remote = gallery.mount({item: url});
+    remote.render().props.onError();
+    remote.render().props.onPress();
+    assert.equal(remote.render().props.source.uri, url);
+    remote.unmount();
+    full.unmount();
+    editor.unmount();
+    thumbnail.unmount();
+    await Promise.resolve();
+    assert.equal(gallery.removed(), 2);
+});
+
+test("Dijagnostika koristi provjerenu reviziju i ponovno provjerava nakon upisa", async () => {
+    const {data, db} = fixture();
+    await data.loadLocalData();
+    const read = db.getFirstAsync;
+    let checks = 0;
+    db.getFirstAsync = (sql, params) => {
+        if (sql.includes("quick_check")) checks++;
+        return read(sql, params);
+    };
+    await data.checkLocalDatabase(false);
+    await data.checkLocalDatabase(false);
+    assert.equal(checks, 1);
+    await data.addLocalGame(game("New"));
+    await data.checkLocalDatabase(false);
+    await data.checkLocalDatabase();
+    assert.equal(checks, 3);
+});
+
+test("Registracija zaključava dvostruki dodir i dopušta ponavljanje nakon prekida", async () => {
+    const hooks = modalHooks();
+    const links = [];
+    const calls = [];
+    const alert = [];
+    const pending = Promise.withResolvers();
+    const element = (type, props) => ({type, props});
+    const {default: Register} = load("app/(modals)/registerModal.tsx", {
+        react: hooks.react, "react/jsx-runtime": {jsx: element, jsxs: element},
+        "react-native": {StyleSheet: {create: styles => styles}, Alert: {alert: (...args) => alert.push(args)}},
+        "expo-router": {useRouter: () => ({push: path => links.push(path)})}, "expo-symbols": {},
+        "react-i18next": {useTranslation: () => ({t: key => key})},
+        "@/context/theme": {useTheme: () => ({themeColors: {}})}, "@/constants/layout": {screenContent: {}},
+        "@/components/LocalModeEntry": {}, "@/components/PasswordInput": {},
+        "@/context/auth": {useAuth: () => ({signUp: (...args) => {
+            calls.push(args);
+            if (calls.length === 1) return pending.promise;
+            if (calls.length === 2) return Promise.resolve({success: false, error: "accountErrors.registration"});
+            return Promise.resolve({success: true});
+        }})},
+    });
+    const field = key => findElement(hooks.render(Register), item => item.props?.placeholder === "register." + key);
+    for (const [key, value] of [["usernamePlaceholder", "Player"], ["emailPlaceholder", "a@example.test"],
+        ["passwordPlaceholder", "Password1"], ["confirmPlaceholder", "Password1"]]) field(key).props.onChangeText(value);
+    const button = key => findElement(hooks.render(Register), item => item.props?.accessibilityLabel === "register." + key);
+    for (const key of ["termsLink", "privacyInline"]) {
+        findElement(hooks.render(Register), item => item.props?.children === "register." + key).props.onPress();
+    }
+    assert.deepEqual(links, ["/settings/terms", "/settings/privacy"]);
+    assert.equal(button("tosA11y").props.accessibilityState.checked, false);
+    button("tosA11y").props.onPress();
+    const submit = button("registerButton").props.onPress;
+    const first = submit();
+    await submit();
+    assert.equal(calls.length, 1);
+    pending.reject(Error("offline"));
+    await first;
+    assert.deepEqual(alert[0], ["register.errorTitle", "accountErrors.registration"]);
+    assert.equal(button("registerButton").props.disabled, false);
+    await button("registerButton").props.onPress();
+    assert.deepEqual(alert[1], alert[0]);
+    await button("registerButton").props.onPress();
+    assert.deepEqual(alert[2], ["register.accountCreated", "register.welcomeMsg"]);
+    assert.equal(alert.length, 3);
+});
+
+test("Grupe razlikuju učitavanje, grešku i prazan popis te skrivaju obrisane igre", () => {
+    const calls = [];
+    const group = {id: "group", name: "RPG"};
+    const groups = {
+        groups: [], isLoading: true, error: null,
+        getGamesInGroup: () => ["deleted", "kept"],
+        refreshGroups: () => calls.push("groups"),
+    };
+    const game = {db_id: "kept", image_url: "https://example.test/cover.jpg"};
+    const library = {games: [game], refresh: () => calls.push("games")};
+    const element = (type, props) => ({type, props});
+    const {default: Groups} = load("app/(tabs)/groups/index.tsx", {
+        react: {useMemo: fn => fn()}, "react/jsx-runtime": {jsx: element, jsxs: element},
+        "react-native": {StyleSheet: {create: styles => styles}, ActivityIndicator: "spinner", Text: "text"},
+        "@/constants/layout": {screenContent: {}}, "@/components/ScreenViewport": {ScreenFlatList: "list"},
+        "@/services/localData": {}, "@/context/localMode": {useGamePresentation: () => ({imageUrl: value => value})},
+        "@/components/GroupPoster": {__esModule: true, default: "poster"}, "@/context/theme": {useTheme: () => ({themeColors: {}})},
+        "@/context/GroupsContext": {useGroups: () => groups}, "@/hooks/useUserGames": {useUserGames: () => library},
+        "expo-router": {}, "expo-symbols": {},
+        "react-i18next": {useTranslation: () => ({t: (key, options) => key === "screens.localMode.gameCount" ? String(options.count) : key})},
+    });
+    const hasText = (node, text) => !!findElement(node, item => item.props?.children === text);
+    assert.equal(Groups().props.ListEmptyComponent.type, "spinner");
+    groups.isLoading = false;
+    groups.error = "groups.loadError";
+    const failed = Groups().props;
+    assert.equal(failed.ListEmptyComponent, undefined);
+    assert.ok(hasText(failed.ListHeaderComponent, "groups.loadError"));
+    failed.ListHeaderComponent.props.onPress();
+    assert.deepEqual(calls, ["games", "groups"]);
+    groups.error = "screens.localMode.storageError";
+    assert.ok(hasText(Groups().props.ListHeaderComponent, "screens.localMode.storageError"));
+    groups.error = null;
+    library.error = "Failed to fetch";
+    assert.ok(hasText(Groups().props.ListHeaderComponent, "ui.failed"));
+    library.error = null;
+    assert.ok(hasText(Groups().props.ListEmptyComponent, "groups.empty"));
+    groups.groups = [group];
+    groups.error = "groups.loadError";
+    assert.ok(hasText(Groups().props.ListHeaderComponent, "ui.stale"));
+    const renderGroup = () => Groups().props.renderItem({item: group});
+    assert.ok(hasText(renderGroup(), "1"));
+    const banner = card => findElement(card, item => item.type === "poster")?.props;
+    assert.deepEqual(banner(renderGroup()).games, [game]);
+    library.games = [];
+    assert.ok(hasText(renderGroup(), "0"));
+    const rated = [2, 4, 5, 3, 5, 1].map((rating, i) => ({...game, rating, db_id: String(i)}));
+    library.games = [...rated, {db_id: "missing", rating: 5}];
+    groups.getGamesInGroup = () => library.games.map(row => row.db_id);
+    const card = renderGroup();
+    assert.deepEqual(banner(card).games.map(game => game.db_id), ["2", "4", "1", "3"]);
+    assert.ok(hasText(card, "7"));
+    const {default: Fan} = load("components/GroupPoster.tsx", {
+        "react/jsx-runtime": {jsx: element, jsxs: element},
+        "react-native": {StyleSheet: {create: styles => styles}}, "expo-blur": {BlurView: "blur"}, "expo-image": {Image: "cover"},
+        "@/context/theme": {useTheme: () => ({theme: "dark"})},
+        "@/context/localMode": {useGamePresentation: () => ({isLocal: true, imageUrl: value => value})},
+        "@/hooks/useLocalScreenshots": {useLocalPoster: game => game?.db_id === "2" ? "file:///local.jpg" : null},
+    });
+    const fan = Fan(banner(card));
+    assert.ok(findElement(fan, node => node.type === "blur"));
+    const covers = fan.props.children.at(-1);
+    assert.equal(covers.length, 4);
+    assert.equal(covers[0].props.children[0].props.source.uri, "file:///local.jpg");
+    for (const cover of covers) assert.equal(cover.props.children[0].props.contentFit, "contain");
+    const angles = covers.map(cover => parseFloat(cover.props.style[1].transform[1].rotate));
+    assert.ok(angles[0] < 0 && angles[0] === -angles[3] && angles[1] === -angles[2]);
+});
+
+for (const cached of [false, true]) {
+    test("Promjena formata serijala čuva bilješke do stvarne izmjene " + (cached ? "iz predmemorije" : "s poslužitelja"), async () => {
+        const {data, reopen} = fixture();
+        const series = [{id: 42, name: "Game"}, {id: "43", name: "Next"}];
+        const row = {id: "source", game_api_id: "10", title: "Existing", notes: "Cloud", series_games: JSON.stringify(series)};
+        const read = async table => ({data: table === "games" ? [row] : []});
+        const game = mirrorRows.supabaseRowToGame(row);
+        const mirror = mirrorFixture(data, read, cached ? [game] : null);
+        await mirror.syncLocalMirror("my-account", () => true, {name: "Cloud"});
+        const old = "v2:" + expo.uuid.v5(JSON.stringify(data.localGameFields({...game, series})));
+        await data.editLocalDocument(doc => {
+            doc.mirrors["my-account"].games.source.version = old;
+            doc.games[0].notes = "Local draft";
+        });
+        await mirror.syncLocalMirror("my-account", () => true);
+        const restarted = reopen();
+        const doc = await restarted.loadLocalData();
+        assert.equal(doc.games[0].notes, "Local draft");
+        assert.notEqual(doc.mirrors["my-account"].games.source.version, old);
+        row.notes = "Changed";
+        await mirrorFixture(restarted, read).syncLocalMirror("my-account", () => true);
+        assert.equal((await restarted.loadLocalData()).games[0].notes, "Changed");
+    });
+}
+
+test("Uređivanje igre čeka zapis i čuva nacrt nakon osvježavanja", () => {
+    const library = {games: [], isLoading: true};
+    const editor = gameModal(library, {db_id: "g", title: "Old", notes: "Old"}, "cloud");
+    assert.equal(editor.render().type, "spinner");
+    library.games = [{db_id: "g", title: "Game", notes: "Current"}];
+    library.isLoading = false;
+    const notes = () => findElement(editor.render(), node => node.props?.accessibilityLabel === "editGame.notesLabel").props;
+    assert.equal(notes().value, "Current");
+    notes().onChangeText("Draft");
+    library.games = [{db_id: "g", title: "Game", notes: "Server"}];
+    assert.equal(notes().value, "Draft");
+    library.games = [];
+    assert.equal(editor.render().props.children, "gameDetails.notFound");
+});
+
+test("Gallery exports local and remote photos and cleans up on cancellation and revision changes", async () => {
+    const shared = [];
+    const removed = [];
+    const controller = new AbortController();
+    const item = {id: 5, gameId: "game", version: "v1"};
+    let version = item.version;
+    const bytes = Uint8Array.of(1, 2, 3);
+    class File {
+        constructor(...path) { this.uri = path.join("/"); }
+        async write(content) { assert.deepEqual(content, bytes); }
+    }
+    const image = {release() {}, saveAsync: async () => ({uri: "file:///cache/web.png"})};
+    const {exportPhoto} = load("services/galleryExport.ts", {
+        "expo-file-system": {File, Paths: {cache: "file:///cache"}},
+        "expo-image": {Image: {loadAsync: async () => image}},
+        "expo-image-manipulator": {ImageManipulator: {manipulate: () => ({renderAsync: async () => image, release() {}})}, SaveFormat: {PNG: "png"}},
+        "@/services/localData": {photoVersion: () => version, localUuid: () => "local", readScreenshot: async () => bytes},
+        "@/services/localPhotos": {removeCachedPhoto: file => removed.push(file.uri)},
+        "react-native": {Share: {share: async ({url}) => shared.push(url)}},
+    });
+    await exportPhoto(item, controller.signal);
+    await exportPhoto("https://images.example.test/photo.png", controller.signal);
+    assert.deepEqual(shared, ["file:///cache/local.jpg", "file:///cache/web.png"]);
+    assert.deepEqual(removed, shared);
+    version = "v2";
+    await assert.rejects(exportPhoto(item, controller.signal), /localPhoto/);
+    await assert.rejects(exportPhoto("file:///private", controller.signal), /galleryUrl/);
+    controller.abort();
+    await assert.rejects(exportPhoto(item, controller.signal));
+    assert.equal(shared.length, 2);
+    assert.deepEqual(removed, [...shared, shared[0]]);
 });

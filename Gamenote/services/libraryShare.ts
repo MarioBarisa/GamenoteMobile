@@ -20,8 +20,16 @@ export function usernameError(username: string) {
     return "";
 }
 
+function validShareSettings(value: unknown): value is ShareSettings {
+    if (!value || typeof value !== "object" || !("share_scope" in value) || !("username" in value)) return false;
+    const {share_scope, username} = value;
+    if (share_scope === "none" && (username === null || username === "")) return true;
+    if (share_scope !== "none" && share_scope !== "library" && share_scope !== "all") return false;
+    return typeof username === "string" && !usernameError(username);
+}
+
 export function publicProfileUrl(saved: ShareSettings | null, scope: ShareScope) {
-    if (!saved?.username || scope === "none" || scope !== saved.share_scope) return "";
+    if (scope === "none" || !validShareSettings(saved) || scope !== saved.share_scope) return "";
     return `https://gamenote.eu/${saved.username}`;
 }
 
@@ -29,7 +37,7 @@ export async function loadShareSettings(userId: string, signal?: AbortSignal): P
     let request = supabase.from("library_shares").select("username,share_scope").eq("user_id", userId);
     if (signal) request = request.abortSignal(signal);
     const {data, error} = await request.maybeSingle();
-    if (error) throw new Error("libraryShare.loadError");
+    if (error || (data !== null && !validShareSettings(data))) throw new Error("libraryShare.loadError");
     return data ?? {username: null, share_scope: "none"};
 }
 
@@ -48,6 +56,7 @@ export async function saveShareSettings(session: Session, saved: ShareSettings, 
         p_username: proposedUsername, p_scope: scope,
     });
     if (error?.code === "23505") throw new Error("libraryShare.taken");
-    if (error || !data) throw new Error("libraryShare.saveError");
+    if (error || !validShareSettings(data) || data.share_scope !== scope) throw new Error("libraryShare.saveError");
+    if (scope !== "none" && data.username !== (saved.username || proposedUsername)) throw new Error("libraryShare.saveError");
     return data;
 }

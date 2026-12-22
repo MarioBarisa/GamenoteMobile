@@ -6,7 +6,7 @@ import {ActivityIndicator, Alert, Platform, Pressable, FlatList, StyleSheet, Tex
 import type {Game} from "@/common/Game";
 import {Group} from "@/common/groups";
 import {SymbolView} from "expo-symbols";
-import * as Haptics from "expo-haptics";
+import {useImpact} from "@/hooks/useImpact";
 import {type ComponentRef, useRef, useState} from "react";
 import {useGroups} from "@/context/GroupsContext";
 import {useAuth} from "@/context/auth";
@@ -16,9 +16,10 @@ import SelectMenu from "@/components/SelectMenu";
 
 
 export default function AddGroupModal() {
+    const impact = useImpact();
     const {t: tr} = useTranslation();
     const {theme, themeColors: t} = useTheme()
-    const {addGroup, addGameToGroup} = useGroups();
+    const {addGroup, membershipOperations} = useGroups();
     const {user} = useAuth();
     const {games} = useUserGames();
     const {activeSource} = useLocalMode();
@@ -64,7 +65,7 @@ export default function AddGroupModal() {
             }, isLocal ? selectedGameIds : undefined);
 
             if (!created) return handleSaveError(new Error("group"));
-            await save.finish(isLocal ? [] : selectedGameIds.map(id => () => addGameToGroup(id, created.id)));
+            await save.finish(isLocal ? [] : membershipOperations("group_id", created.id, selectedGameIds));
         } catch (error) {
             handleSaveError(error);
         }
@@ -151,7 +152,7 @@ export default function AddGroupModal() {
                         onPress={() => {
                             toggleGame(game.db_id ?? game.game_id);
                             if (Platform.OS === 'ios') {
-                                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                                impact("light");
                             }
                         }}
                         style={[styles.gameRow, {

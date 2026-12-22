@@ -1,4 +1,5 @@
-import {memo, useEffect, useId, useState, useSyncExternalStore, type ComponentProps} from "react";
+import type {CardVisibility} from "@/utils/cardVisibility";
+import {memo, useCallback, useEffect, useId, useState, useSyncExternalStore, type ComponentProps} from "react";
 import {LayoutChangeEvent, StyleSheet, View} from "react-native";
 import {Image} from "expo-image";
 import {useIsFocused} from "expo-router";
@@ -177,9 +178,14 @@ function EXHolo({variant}: {variant: FoilVariant}) {
 type Props = {
     variant: FoilVariant;
     surface: "cover" | "card";
+    gameKey: string;
+    visibility: CardVisibility;
 };
 
-export default memo(function TCGFoilOverlay({variant, surface}: Props) {
+export default memo(function TCGFoilOverlay({variant, surface, gameKey, visibility}: Props) {
+    const subscribe = useCallback((listener: () => void) => visibility.subscribe(gameKey, listener), [gameKey, visibility]);
+    const visible = useSyncExternalStore(subscribe, () => visibility.isVisible(gameKey));
+    if (!visible) return null;
     return surface === "cover" ? <CoverFoil variant={variant} /> : <EXHolo variant={variant} />;
 });
 
