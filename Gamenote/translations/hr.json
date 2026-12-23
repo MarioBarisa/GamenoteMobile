@@ -300,7 +300,7 @@
       "gameCount_one": "{{count}} igra",
       "gameCount_few": "{{count}} igre",
       "gameCount_other": "{{count}} igara",
-      "storageSize": "Veličina baze: {{size}} KB",
+      "storageSize": "Veličina baze: {{size}} MB",
       "backup": "Spremi .db datoteku u Datoteke ili na iCloud Drive. Backup uključuje lokalni profil, biblioteku i postavke zrcaljenja. IGDB vjerodajnice ostaju na uređaju.",
       "exportBackup": "Izvezi backup",
       "importBackup": "Uvezi backup",

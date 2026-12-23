@@ -299,7 +299,7 @@
       "storage": "Storage",
       "gameCount_one": "{{count}} game",
       "gameCount_other": "{{count}} games",
-      "storageSize": "Database size: {{size}} KB",
+      "storageSize": "Database size: {{size}} MB",
       "backup": "Save the .db file to Files or iCloud Drive. The backup includes your local profile, library and mirroring settings. IGDB credentials stay on this device.",
       "exportBackup": "Export backup",
       "importBackup": "Import backup",

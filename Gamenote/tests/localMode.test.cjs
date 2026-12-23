@@ -383,7 +383,7 @@ test("A deletion on the first cloud page preserves the local edits and links of 
     assert.ok((await saved()).game_groups.some(link => link.game_id === lastGame.db_id && link.group_id === group.id));
 });
 
-function localSettings(mode, data = {}, backup = {}, preferences = {}) {
+function localSettings(mode, data = {}, backup = {}, preferences = {}, translate = key => key) {
     const element = (type, props, key) => ({type, props, key});
     const ModalButton = Symbol("ModalButton");
     let actions, background, unmount, alertTitle;
@@ -404,7 +404,7 @@ function localSettings(mode, data = {}, backup = {}, preferences = {}) {
         },
         "expo-image": {},
         "expo-symbols": {},
-        "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
+        "react-i18next": {useTranslation: () => ({t: translate, i18n: {language: "en"}})},
         "@/components/AccountModal": {ModalButton},
         "@/services/igdbApi": {removeIgdbCredentials: async () => {}},
         "@/components/IgdbCredentialsForm": {},
@@ -437,6 +437,20 @@ test("The iOS alert requires explicit confirmation before deleting the local pro
     assert.equal(buttons[1].style, "destructive");
     await buttons[1].onPress();
     assert.equal(deletions, 1);
+});
+
+test("Local database size is displayed in megabytes with localized units", () => {
+    const screen = localSettings({
+        document: {profile: {}, games: [], platforms: []}, storageSize: 1536 * 1024,
+    }, {}, {}, {}, (key, options) => key === "screens.localMode.storageSize" ? `Database size: ${options.size} MB` : key);
+    assert.ok(findElement(screen.tree, node => node.props?.children === "Database size: 1.5 MB"));
+    for (const [language, expected] of Object.entries({
+        hr: "Veličina baze: {{size}} MB",
+        en: "Database size: {{size}} MB",
+    })) {
+        const translations = JSON.parse(readFileSync(join(__dirname, `../translations/${language}.json`), "utf8"));
+        assert.equal(translations.screens.localMode.storageSize, expected);
+    }
 });
 
 test("Only a readable database with damaged data offers confirmed recovery in local settings", async () => {
@@ -1114,7 +1128,7 @@ test("Sample groups and game details allow navigation without edit actions", con
         "@/hooks/useLocalScreenshots": {useLocalScreenshots: () => ({photos: []})},
         "@/hooks/useUserGames": {useUserGames: () => ({games})},
         "@/context/GroupsContext": {useGroups: () => ({
-            getGroupsForGame: () => [], groups: [{id: "group", name: "Sample"}], getGamesInGroup: () => [],
+            getGroupsForGame: () => [], groups: [{id: "group", name: "Sample", rating: null}], getGamesInGroup: () => [],
         })},
         "@/context/theme": {useTheme: () => ({theme: "light", themeColors: {}})},
         "@/common/StatusCommons": statusCommons, "@/common/ProgressSources": progress,
@@ -1141,12 +1155,27 @@ test("Sample groups and game details allow navigation without edit actions", con
         groupHooks.render(Group);
         return groupHooks.render(Group);
     };
+    const groupStars = tree => {
+        const stars = [];
+        const visit = node => {
+            if (!node || typeof node !== "object") return;
+            if (Array.isArray(node)) {
+                node.forEach(visit);
+                return;
+            }
+            if (node.props?.style?.width === 34) stars.push(node.props.name);
+            visit(node.props?.children);
+        };
+        visit(tree);
+        return stars;
+    };
     const {default: Details} = load("components/GameDetailsScreen.tsx", imports);
     const action = tree => findElement(tree, node => node.type === "header").props.options.headerRight;
     const empty = tree => findElement(tree, node => node.type === "list").props.empty;
     assert.equal(action(Groups()), undefined);
     const group = renderGroup();
     const list = findElement(group, node => node.type === "list").props;
+    assert.deepEqual(groupStars(list.ListHeaderComponent), Array(5).fill("star"));
     assert.equal(list.tab, "groups");
     assert.equal(list.compact, true);
     assert.deepEqual(list.games, []);
