@@ -1107,6 +1107,7 @@ test("Sample groups and game details allow navigation without edit actions", con
     const hooks = modalHooks();
     const jsx = (type, props) => ({type, props});
     const {PLACEHOLDER_GAMES: games} = load("constants/PLACEHOLDER_GAMES.ts", {});
+    const groupFixture = {id: "group", name: "Sample", rating: null};
     let canEditLibrary = false;
     const routes = [];
     const imports = {
@@ -1128,9 +1129,9 @@ test("Sample groups and game details allow navigation without edit actions", con
         "@/hooks/useLocalScreenshots": {useLocalScreenshots: () => ({photos: []})},
         "@/hooks/useUserGames": {useUserGames: () => ({games})},
         "@/context/GroupsContext": {useGroups: () => ({
-            getGroupsForGame: () => [], groups: [{id: "group", name: "Sample", rating: null}], getGamesInGroup: () => [],
+            getGroupsForGame: () => [], groups: [groupFixture], getGamesInGroup: () => [],
         })},
-        "@/context/theme": {useTheme: () => ({theme: "light", themeColors: {}})},
+        "@/context/theme": {useTheme: () => ({theme: "light", themeColors: {secondaryText: "secondary"}})},
         "@/common/StatusCommons": statusCommons, "@/common/ProgressSources": progress,
         "@/constants/layout": {screenContent: {}}, "@/constants/theme": {colors: {light: {}}},
         "@/constants/navigationTheme": {useNavigationTheme: () => ({}), useGameDetailsOptions: () => ({})},
@@ -1163,7 +1164,7 @@ test("Sample groups and game details allow navigation without edit actions", con
                 node.forEach(visit);
                 return;
             }
-            if (node.props?.style?.width === 34) stars.push(node.props.name);
+            if (node.props?.style?.width === 34) stars.push({name: node.props.name, tintColor: node.props.tintColor});
             visit(node.props?.children);
         };
         visit(tree);
@@ -1175,7 +1176,17 @@ test("Sample groups and game details allow navigation without edit actions", con
     assert.equal(action(Groups()), undefined);
     const group = renderGroup();
     const list = findElement(group, node => node.type === "list").props;
-    assert.deepEqual(groupStars(list.ListHeaderComponent), Array(5).fill("star"));
+    assert.deepEqual(groupStars(list.ListHeaderComponent), Array(5).fill({name: "star", tintColor: "secondary"}));
+    groupFixture.rating = 3;
+    const ratedList = findElement(renderGroup(), node => node.type === "list").props;
+    assert.deepEqual(groupStars(ratedList.ListHeaderComponent), [
+        {name: "star.fill", tintColor: "#FF9F0A"},
+        {name: "star.fill", tintColor: "#FF9F0A"},
+        {name: "star.fill", tintColor: "#FF9F0A"},
+        {name: "star", tintColor: "secondary"},
+        {name: "star", tintColor: "secondary"},
+    ]);
+    groupFixture.rating = null;
     assert.equal(list.tab, "groups");
     assert.equal(list.compact, true);
     assert.deepEqual(list.games, []);
