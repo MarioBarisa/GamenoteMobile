@@ -5,6 +5,7 @@ import {screenContent} from "@/constants/layout";
 import {useTheme} from "@/context/theme";
 import {useLocalSearchParams} from "expo-router";
 import {ActivityIndicator, Alert, Platform, Pressable, FlatList, StyleSheet, Text, TextInput, View} from "react-native";
+import {useSafeAreaInsets} from "react-native-safe-area-context";
 import type {Game} from "@/common/Game";
 import {Group} from "@/common/groups";
 import {SymbolView} from "expo-symbols";
@@ -42,8 +43,9 @@ function EditGroupForm({original}: {original: Group}) {
     const gamesInGroup = getGamesInGroup(original.id);
     const {games: allGames, isLoading, error, refresh} = useUserGames();
     const {activeSource} = useLocalMode();
+    const insets = useSafeAreaInsets();
 
-    const {add, remove, isSelected, toggle} = useMembershipChanges(gamesInGroup);
+    const {add, remove, isSelected, toggle, setMany} = useMembershipChanges(gamesInGroup);
     const picker = useGroupGamePicker(allGames, i18n.language);
     const save = useFormSave(form.name !== original.name || form.type !== original.type ||
         (form.rating ?? null) !== (original.rating ?? null) || !!add.length || !!remove.length);
@@ -56,11 +58,7 @@ function EditGroupForm({original}: {original: Group}) {
     }
 
     const selectedGameIds = allGames.filter(game => isSelected(groupGameId(game))).map(groupGameId);
-    const updateSelection = (ids: string[], selected: boolean) => {
-        for (const id of new Set(ids)) {
-            if (isSelected(id) !== selected) toggle(id);
-        }
-    };
+    const updateSelection = (ids: string[], selected: boolean) => setMany(ids, selected);
 
     const handleSave = async () => {
         setAttempted(true);
@@ -120,9 +118,10 @@ function EditGroupForm({original}: {original: Group}) {
     }
 
     return (
-        <FlatList ref={list} pointerEvents={save.saving ? "none" : "auto"} keyboardDismissMode="interactive"
+        <View style={[styles.container, {backgroundColor: t.backgroundModal}]} pointerEvents={save.saving ? "none" : "auto"}>
+        <FlatList ref={list} keyboardDismissMode="interactive"
             contentContainerStyle={[screenContent.form, {padding: 8}]}
-            style={{backgroundColor: t.backgroundModal}}
+            style={styles.list}
             contentInsetAdjustmentBehavior="automatic"
             automaticallyAdjustContentInsets={true}
             keyboardShouldPersistTaps="handled"
@@ -219,35 +218,37 @@ function EditGroupForm({original}: {original: Group}) {
                     </Pressable>
                 );
             }}
-            ListFooterComponent={
-                <View style={styles.gamesFooter}>
-                    <Pressable
-                        disabled={save.saving} onPress={handleSave}
-                        accessibilityLabel={tr('editGroup.saveA11y')}
-                        style={[styles.saveButton, {backgroundColor: t.accent}]}
-                    >
-                        {save.saving ? <ActivityIndicator color="#fff"/> : <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('editGroup.saveLabel')}</Text>}
-                    </Pressable>
-
-                    <Pressable
-                        disabled={save.saving} onPress={handleDelete}
-                        accessibilityLabel={tr('editGroup.deleteA11y')}
-                        style={[styles.saveButton, {backgroundColor: t.destructive}]}
-                    >
-                        <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('editGroup.deleteLabel')}</Text>
-                    </Pressable>
-                </View>
-            }
         />
+        <View style={[styles.actions, {
+            backgroundColor: t.backgroundModal,
+            paddingBottom: Math.max(16, insets.bottom),
+        }]}>
+            <Pressable
+                disabled={save.saving} onPress={handleSave}
+                accessibilityLabel={tr('editGroup.saveA11y')}
+                style={[styles.saveButton, {backgroundColor: t.accent}]}
+            >
+                {save.saving ? <ActivityIndicator color="#fff"/> : <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('editGroup.saveLabel')}</Text>}
+            </Pressable>
+            <Pressable
+                disabled={save.saving} onPress={handleDelete}
+                accessibilityLabel={tr('editGroup.deleteA11y')}
+                style={[styles.saveButton, {backgroundColor: t.destructive}]}
+            >
+                <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('editGroup.deleteLabel')}</Text>
+            </Pressable>
+        </View>
+        </View>
     );
 }
 
 const styles = StyleSheet.create({
     container: {flex: 1},
     scroll: {flex: 1},
+    list: {flex: 1},
+    actions: {width: "100%", maxWidth: 640, alignSelf: "center", gap: 8, paddingHorizontal: 16, paddingTop: 8},
     gameRow: {marginHorizontal: 16, marginBottom: 12},
     gamesHeader: {paddingTop: 8, marginBottom: 8},
-    gamesFooter: {marginHorizontal: 16, gap: 8, paddingBottom: 8},
     section: {
         marginHorizontal: 16,
         marginTop: 10,
@@ -304,11 +305,9 @@ const styles = StyleSheet.create({
         padding: 12,
     },
     saveButton: {
-        margin: 16,
         padding: 16,
         borderRadius: 24,
         alignItems: 'center',
-        marginBottom: 32,
     },
     saveButtonText: {
         color: '#fff',

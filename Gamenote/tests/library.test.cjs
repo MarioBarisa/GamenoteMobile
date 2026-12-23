@@ -118,6 +118,40 @@ test("TOTP paste replaces existing text at the beginning, middle, end and over s
     assert.equal(editedTotpCode("012345", "01234", 6, 6), "01234");
 });
 
+test("Group bulk membership changes use one update and preserve saved membership", () => {
+    let state, updates = 0;
+    const {useMembershipChanges} = load("hooks/useFormSave.ts", {
+        "@/context/settings": {useSettings: () => ({vibrationsEnabled: true})},
+        react: {
+            useRef: current => ({current}),
+            useState: initial => {
+                if (state === undefined) state = initial;
+                return [state, update => {
+                    updates++;
+                    state = typeof update === "function" ? update(state) : update;
+                }];
+            },
+        },
+        "expo-router": {useRouter: () => ({back() {}}), usePreventRemove: () => () => {}},
+        "react-native": {Alert: {alert() {}}},
+        "react-i18next": {useTranslation: () => ({t: key => key})},
+        "expo-haptics": {NotificationFeedbackType: {Success: 1}, notificationAsync: async () => {}},
+    });
+    let membership = useMembershipChanges(["saved"]);
+    membership.setMany(["a", "b", "a", "saved"], true);
+    assert.equal(updates, 1);
+    membership = useMembershipChanges(["saved"]);
+    assert.deepEqual(membership.add, ["a", "b"]);
+    assert.deepEqual(membership.remove, []);
+    assert.equal(membership.isSelected("saved"), true);
+    membership.setMany(["a", "saved", "missing"], false);
+    assert.equal(updates, 2);
+    membership = useMembershipChanges(["saved"]);
+    assert.deepEqual(membership.add, ["b"]);
+    assert.deepEqual(membership.remove, ["saved"]);
+    assert.equal(membership.isSelected("missing"), false);
+});
+
 test("Removal guard cancels swipe, repeats only confirmed removal, locks and retries only failed links", async () => {
     let prevent, alert, backs = 0, repeated = 0;
     const {useFormSave} = load("hooks/useFormSave.ts", {

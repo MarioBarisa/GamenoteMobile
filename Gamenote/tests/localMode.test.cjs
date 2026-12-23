@@ -2787,8 +2787,9 @@ test("Add group bulk selection stays unique and survives save errors", async () 
     let saved = false;
     const {default: AddGroup} = load("app/(modals)/addGroupModal.tsx", {
         react: hooks.react, "react/jsx-runtime": {jsx, jsxs: jsx},
-        "react-native": {StyleSheet: {create: value => value}, Platform: {OS: "test"},
+        "react-native": {StyleSheet: {create: value => value}, Platform: {OS: "test"}, FlatList: "list", View: "view",
             Alert: {alert: (...args) => alerts.push(args)}},
+        "react-native-safe-area-context": {useSafeAreaInsets: () => ({bottom: 0})},
         "expo-router": {useRouter: () => ({back() {}})},
         "expo-symbols": {}, "@/components/SelectMenu": {}, "@/constants/layout": {screenContent: {}},
         "@/components/GroupGameControls": {__esModule: true, default: "controls"},
@@ -2812,11 +2813,14 @@ test("Add group bulk selection stays unique and survives save errors", async () 
         })},
     });
     const render = () => hooks.render(AddGroup);
-    const controls = tree => findElement(tree.props.ListHeaderComponent, node => node.type === "controls").props;
-    const save = tree => findElement(tree.props.ListFooterComponent,
-        node => node.props?.accessibilityLabel === "addGroup.saveA11y").props.onPress();
+    const list = tree => findElement(tree, node => node.type === "list");
+    const controls = tree => findElement(list(tree).props.ListHeaderComponent, node => node.type === "controls").props;
+    const saveButton = tree => findElement(tree, node => node.props?.accessibilityLabel === "addGroup.saveA11y");
+    const save = tree => saveButton(tree).props.onPress();
 
     let tree = render();
+    assert.ok(saveButton(tree));
+    assert.equal(findElement(list(tree), node => node.props?.accessibilityLabel === "addGroup.saveA11y"), undefined);
     controls(tree).onSelectedChange(["a", "b", "a"], true);
     tree = render();
     assert.deepEqual(controls(tree).selectedIds, ["a", "b"]);
@@ -2825,7 +2829,7 @@ test("Add group bulk selection stays unique and survives save errors", async () 
     assert.deepEqual(controls(tree).selectedIds, ["b"]);
     controls(tree).onSelectedChange(["a"], true);
     tree = render();
-    findElement(tree.props.ListHeaderComponent, node => node.props?.onChangeText).props.onChangeText(" My group ");
+    findElement(list(tree).props.ListHeaderComponent, node => node.props?.onChangeText).props.onChangeText(" My group ");
     tree = render();
     await save(tree);
     assert.equal(alerts.length, 1);
@@ -2848,7 +2852,8 @@ async function checkGroupEdit(activeSource, rename = false) {
     let changes;
     const {default: Group} = load("app/(modals)/modalEditGroups.tsx", {
         react: hooks.react, "react/jsx-runtime": {jsx, jsxs: jsx},
-        "react-native": {StyleSheet: {create: styles => styles}, Platform: {OS: "test"}},
+        "react-native": {StyleSheet: {create: styles => styles}, Platform: {OS: "test"}, FlatList: "list", View: "view"},
+        "react-native-safe-area-context": {useSafeAreaInsets: () => ({bottom: 0})},
         "expo-router": {useRouter: () => ({}), useLocalSearchParams: () => ({group: JSON.stringify({id: "g", name: "Test"})})},
         "expo-symbols": {}, "expo-haptics": {}, "@/components/SelectMenu": {}, "@/constants/layout": {screenContent: {}},
         "@/components/GroupGameControls": {__esModule: true, default: "controls"},
@@ -2869,11 +2874,12 @@ async function checkGroupEdit(activeSource, rename = false) {
         })},
     });
     const render = () => hooks.render(() => renderEditor(Group));
-    assert.equal(render().props.ListHeaderComponent, undefined);
+    const list = tree => findElement(tree, node => node.type === "list");
+    assert.equal(list(render()), undefined);
     groups = [{id: "g", name: "Current", type: "collection", rating: 2}];
-    const name = () => findElement(render().props.ListHeaderComponent, node => node.props?.onChangeText).props;
+    const name = () => findElement(list(render()).props.ListHeaderComponent, node => node.props?.onChangeText).props;
     assert.equal(name().value, "Current");
-    const row = id => render().props.renderItem({item: {db_id: id, title: id}});
+    const row = id => list(render()).props.renderItem({item: {db_id: id, title: id}});
     row("b").props.onPress();
     row("a").props.onPress();
     row("a").props.onPress();
@@ -2882,8 +2888,13 @@ async function checkGroupEdit(activeSource, rename = false) {
     if (rename) name().onChangeText(" My group ");
     groups = [{id: "g", name: "Renamed", type: "trilogy", rating: 4}];
     assert.equal(name().value, rename ? " My group " : "Renamed");
-    const footer = render().props.ListFooterComponent;
-    await findElement(footer, node => node.props?.accessibilityLabel === "editGroup.saveA11y").props.onPress();
+    const tree = render();
+    const saveButton = findElement(tree, node => node.props?.accessibilityLabel === "editGroup.saveA11y");
+    const deleteButton = findElement(tree, node => node.props?.accessibilityLabel === "editGroup.deleteA11y");
+    assert.ok(saveButton && deleteButton);
+    assert.equal(findElement(list(tree), node => node.props?.accessibilityLabel === "editGroup.saveA11y"), undefined);
+    assert.equal(findElement(list(tree), node => node.props?.accessibilityLabel === "editGroup.deleteA11y"), undefined);
+    await saveButton.props.onPress();
     if (rename) assert.deepEqual(metadata, {name: "My group"});
     else if (activeSource === "cloud") assert.equal(metadata, undefined);
     else assert.deepEqual(metadata, {});

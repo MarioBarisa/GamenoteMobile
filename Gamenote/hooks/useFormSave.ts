@@ -33,7 +33,17 @@ export function useMembershipChanges(ids: string[]) {
             return next;
         });
     }
-    return {add, remove, isSelected, toggle};
+    function setMany(ids: string[], selected: boolean) {
+        setChanges(previous => {
+            const next = new Map(previous);
+            for (const id of new Set(ids)) {
+                if (selected === current.has(id)) next.delete(id);
+                else next.set(id, selected);
+            }
+            return next;
+        });
+    }
+    return {add, remove, isSelected, toggle, setMany};
 }
 
 export function useFormSave(dirty: boolean, busy = false) {

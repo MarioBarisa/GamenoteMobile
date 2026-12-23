@@ -3,6 +3,7 @@ import {useLocalMode} from "@/context/localMode";
 import {screenContent} from "@/constants/layout";
 import {useTheme} from "@/context/theme";
 import {ActivityIndicator, Alert, Platform, Pressable, FlatList, StyleSheet, Text, TextInput, View} from "react-native";
+import {useSafeAreaInsets} from "react-native-safe-area-context";
 import type {Game} from "@/common/Game";
 import {Group} from "@/common/groups";
 import {SymbolView} from "expo-symbols";
@@ -25,6 +26,7 @@ export default function AddGroupModal() {
     const {user} = useAuth();
     const {games, isLoading, error, refresh} = useUserGames();
     const {activeSource} = useLocalMode();
+    const insets = useSafeAreaInsets();
     const isLocal = activeSource === "local";
 
     const typeGroups = ["Collection", "Trilogy", "Franchise"];
@@ -92,9 +94,10 @@ export default function AddGroupModal() {
     };
 
     return (
-        <FlatList ref={list} pointerEvents={save.saving ? "none" : "auto"} keyboardDismissMode="interactive"
+        <View style={[styles.container, {backgroundColor: t.backgroundModal}]} pointerEvents={save.saving ? "none" : "auto"}>
+        <FlatList ref={list} keyboardDismissMode="interactive"
             contentContainerStyle={[screenContent.form, {padding: 8}]}
-            style={{backgroundColor: t.backgroundModal}}
+            style={styles.list}
             contentInsetAdjustmentBehavior="automatic"
             automaticallyAdjustContentInsets={true}
             keyboardShouldPersistTaps="handled"
@@ -201,25 +204,29 @@ export default function AddGroupModal() {
                     </Pressable>
                 );
             }}
-            ListFooterComponent={
-                <View style={styles.gamesFooter}>
-                    <Pressable
-                        disabled={save.saving} onPress={handleSave}
-                        accessibilityLabel={tr('addGroup.saveA11y')}
-                        style={[styles.saveButton, {backgroundColor: t.accent}]}
-                    >
-                        {save.saving ? <ActivityIndicator color="#fff"/> : <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('addGroup.saveLabel')}</Text>}
-                    </Pressable>
-                </View>
-            }
         />
+        <View style={[styles.actions, {
+            backgroundColor: t.backgroundModal,
+            paddingBottom: Math.max(16, insets.bottom),
+        }]}>
+            <Pressable
+                disabled={save.saving} onPress={handleSave}
+                accessibilityLabel={tr('addGroup.saveA11y')}
+                style={[styles.saveButton, {backgroundColor: t.accent}]}
+            >
+                {save.saving ? <ActivityIndicator color="#fff"/> : <Text style={{color: '#fff', fontWeight: '700', fontSize: 16}}>{tr('addGroup.saveLabel')}</Text>}
+            </Pressable>
+        </View>
+        </View>
     );
 }
 
 const styles = StyleSheet.create({
+    container: {flex: 1},
+    list: {flex: 1},
+    actions: {width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 16, paddingTop: 8},
     gameRow: {marginHorizontal: 16, marginBottom: 12},
     gamesHeader: {paddingTop: 8, marginBottom: 8},
-    gamesFooter: {marginHorizontal: 16, gap: 8, paddingBottom: 8},
     section: {
         marginHorizontal: 16,
         marginTop: 10,
@@ -275,11 +282,9 @@ const styles = StyleSheet.create({
         padding: 12,
     },
     saveButton: {
-        margin: 16,
         padding: 16,
         borderRadius: 24,
         alignItems: 'center',
-        marginBottom: 32,
     },
     saveButtonText: {
         color: '#fff',
