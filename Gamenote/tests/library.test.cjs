@@ -16,7 +16,9 @@ function load(path, imports = {}) {
     return exports;
 }
 
-const {filterCounts, sortKeys, sortedGames, matchesFilter, normalizeTitle, catalogIndex, recentQueries} = load("utils/library.ts");
+const library = load("utils/library.ts");
+const {filterCounts, sortKeys, sortedGames, matchesFilter, normalizeTitle, catalogIndex, recentQueries} = library;
+const {filterGroupGames} = load("hooks/useGroupGamePicker.ts", {react: {}, "@/utils/library": library});
 const {GAME_STATUSES} = load("common/StatusCommons.tsx");
 const progress = load("common/ProgressSources.tsx");
 
@@ -53,6 +55,27 @@ test("Absent values sort last, zero hours count, ties stay stable", () => {
     const games = [{title: "A"}, {title: "B", play_time: 0}, {title: "B", play_time: 0}];
     assert.deepEqual(sortedGames(games, "shortest", "en"), [games[1], games[2], games[0]]);
     assert.equal(matchesFilter({rating: 6}, "four"), false);
+});
+
+test("Group picker combines multi-term search, filters and sorting with missing values last", () => {
+    const games = [
+        {db_id: "a", title: "Zelda: Tears", platform: "Nintendo Switch", status: "playing", rating: 4, play_time: 20, created_at: "2025-01-01"},
+        {db_id: "b", title: "Zelda: Old", platform: "Nintendo Switch", status: "completed", rating: 5, play_time: 5, created_at: "2024-01-01"},
+        {db_id: "c", title: "Pokémon", platform: "PC", status: "playing"},
+        {db_id: "d", title: "Hades", platform: "PC", status: "wishlist", rating: 3, play_time: 50, created_at: "2026-01-01"},
+        {db_id: "e", title: "Celeste", platform: "PC", status: "playing", rating: 1, play_time: 0, created_at: "2023-01-01"},
+    ];
+    const ids = result => result.map(game => game.db_id);
+    assert.deepEqual(ids(filterGroupGames(games, "zelda switch", null, null, "az", "en")), ["b", "a"]);
+    assert.deepEqual(ids(filterGroupGames(games, "pokémon pc", null, null, "az", "en")), ["c"]);
+    assert.deepEqual(ids(filterGroupGames(games, "zelda", "Nintendo Switch", "completed", "rating", "en")), ["b"]);
+    assert.deepEqual(ids(filterGroupGames(games, "", "PC", null, "az", "en")), ["e", "d", "c"]);
+    assert.deepEqual(ids(filterGroupGames(games, "", "PC", null, "rating", "en")), ["d", "e", "c"]);
+    assert.deepEqual(ids(filterGroupGames(games, "", "PC", null, "lowest", "en")), ["e", "d", "c"]);
+    assert.deepEqual(ids(filterGroupGames(games, "", "PC", null, "playtime", "en")), ["d", "e", "c"]);
+    assert.deepEqual(ids(filterGroupGames(games, "", "PC", null, "shortest", "en")), ["e", "d", "c"]);
+    assert.deepEqual(ids(filterGroupGames(games, "", "PC", null, "newest", "en")), ["d", "e", "c"]);
+    assert.deepEqual(ids(filterGroupGames(games, "", "PC", null, "oldest", "en")), ["e", "d", "c"]);
 });
 
 test("Catalog keys retain every owned record and exclude other sources", () => {

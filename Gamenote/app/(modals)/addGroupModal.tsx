@@ -13,15 +13,17 @@ import {useAuth} from "@/context/auth";
 import {useUserGames} from "@/hooks/useUserGames";
 import {useTranslation} from "react-i18next";
 import SelectMenu from "@/components/SelectMenu";
+import GroupGameControls from "@/components/GroupGameControls";
+import {groupGameId, useGroupGamePicker} from "@/hooks/useGroupGamePicker";
 
 
 export default function AddGroupModal() {
     const impact = useImpact();
-    const {t: tr} = useTranslation();
+    const {t: tr, i18n} = useTranslation();
     const {theme, themeColors: t} = useTheme()
     const {addGroup, membershipOperations} = useGroups();
     const {user} = useAuth();
-    const {games} = useUserGames();
+    const {games, isLoading, error, refresh} = useUserGames();
     const {activeSource} = useLocalMode();
     const isLocal = activeSource === "local";
 
@@ -35,7 +37,7 @@ export default function AddGroupModal() {
     });
 
     const [selectedGameIds, setSelectedGameIds] = useState<string[]>([]);
-
+    const picker = useGroupGamePicker(games, i18n.language);
 
     const patch = (key: keyof Group, value: any) => setForm(prev => ({...prev, [key]: value}));
 
@@ -72,8 +74,14 @@ export default function AddGroupModal() {
     };
 
     const isGameSelected = (gameId: string) => selectedGameIds.includes(gameId);
-    const [showAll, setShowAll] = useState(false);
-    const visibleGames = showAll ? games : games.slice(0, 5);
+    const updateSelection = (ids: string[], selected: boolean) => setSelectedGameIds(previous => {
+        const next = new Set(previous);
+        for (const id of ids) {
+            if (selected) next.add(id);
+            else next.delete(id);
+        }
+        return [...next];
+    });
 
     const toggleGame = (gameId: string) => {
         setSelectedGameIds(prev =>
@@ -91,8 +99,12 @@ export default function AddGroupModal() {
             automaticallyAdjustContentInsets={true}
             keyboardShouldPersistTaps="handled"
             automaticallyAdjustKeyboardInsets={true}
-            data={visibleGames}
-            keyExtractor={game => game.db_id ?? game.game_id}
+            data={picker.visibleGames}
+            keyExtractor={groupGameId}
+            ListEmptyComponent={isLoading ? <ActivityIndicator color={t.accent}/> : error ? undefined :
+                <Text style={{color: t.secondaryText, textAlign: "center", padding: 16}}>
+                    {tr(picker.filtersActive ? "ui.noMatch" : "search.rawgNoResults")}
+                </Text>}
             ListHeaderComponent={
                 <View style={styles.section}>
                         {attempted && !form.name?.trim() && <Text accessibilityRole="alert" style={{color: t.destructive}}>{tr("addGroup.nameMissingMsg")}</Text>}
@@ -142,15 +154,26 @@ export default function AddGroupModal() {
                     <View style={styles.gamesHeader}>
                         <Text style={[styles.label, {color: t.text}]}>{tr('addGroup.addGamesLabel')}</Text>
                     </View>
+                    {error && <Pressable accessibilityRole="button" onPress={() => void refresh()}
+                        style={{alignItems: "center", paddingVertical: 8}}>
+                        <Text style={{color: t.secondaryText}}>{tr("ui.failed")}</Text>
+                        <Text style={{color: t.accent}}>{tr("ui.retry")}</Text>
+                    </Pressable>}
+                    <GroupGameControls picker={picker} selectedIds={selectedGameIds}
+                        onSelectedChange={updateSelection} saving={save.saving}/>
                 </View>
             }
             renderItem={({item: game}) => {
-                const isSelected = isGameSelected(game.db_id ?? game.game_id);
+                const id = groupGameId(game);
+                const isSelected = isGameSelected(id);
 
                 return (
                     <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={[game.title, game.platform].filter(Boolean).join(", ")}
+                        accessibilityState={{selected: isSelected}}
                         onPress={() => {
-                            toggleGame(game.db_id ?? game.game_id);
+                            toggleGame(id);
                             if (Platform.OS === 'ios') {
                                 impact("light");
                             }
@@ -180,16 +203,6 @@ export default function AddGroupModal() {
             }}
             ListFooterComponent={
                 <View style={styles.gamesFooter}>
-                    {games.length > 5 && (
-                        <Pressable
-                            onPress={() => setShowAll(prev => !prev)}
-                            style={{paddingVertical: 10, alignItems: 'center'}}
-                        >
-                            <Text style={{color: t.accent, flexShrink: 1, fontSize: 14, fontWeight: '600'}}>
-                                {showAll ? tr('addGroup.showLess') : tr('addGroup.showMore', {count: games.length - 5})}
-                            </Text>
-                        </Pressable>
-                    )}
                     <Pressable
                         disabled={save.saving} onPress={handleSave}
                         accessibilityLabel={tr('addGroup.saveA11y')}

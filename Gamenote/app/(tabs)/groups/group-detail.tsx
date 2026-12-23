@@ -1,5 +1,6 @@
 import {SafeAreaView} from "react-native-screens/experimental";
 import SortMenu from "@/components/SortMenu";
+import GroupShareButton from "@/components/GroupShareButton";
 import {normalizeTitle, sortedGames, sortKeys, type SortKey} from "@/utils/library";
 import {useGamePresentation} from "@/context/localMode";
 import {useSettings} from "@/context/settings";
@@ -104,24 +105,26 @@ export default function GroupDetail(){
                 options={{
                     title: group.name,
                     headerBackTitle: tr("common.back"),
-                    headerRight: canEditLibrary ? () => (
-                        <Link
-                            href={{
-                                pathname: "/(modals)/modalEditGroups",
-                                params: {group: JSON.stringify(group)},
-                            }}
-                            asChild
-                        >
-                            <Pressable accessibilityLabel={tr("groups.editA11y")} hitSlop={10}>
-                                <SymbolView
-                                    name="square.and.pencil"
-
-                                    style={{width: 32, height: 32, justifyContent: 'center'}}
-                                    tintColor={t.text}
-                                />
-                            </Pressable>
-                        </Link>
-                    ) : undefined,
+                    headerRight: () => (
+                        <View style={styles.headerActions}>
+                            <GroupShareButton group={group}/>
+                            {canEditLibrary && <Link
+                                href={{
+                                    pathname: "/(modals)/modalEditGroups",
+                                    params: {group: JSON.stringify(group)},
+                                }}
+                                asChild
+                            >
+                                <Pressable accessibilityLabel={tr("groups.editA11y")} hitSlop={10}>
+                                    <SymbolView
+                                        name="square.and.pencil"
+                                        style={{width: 32, height: 32, justifyContent: 'center'}}
+                                        tintColor={t.text}
+                                    />
+                                </Pressable>
+                            </Link>}
+                        </View>
+                    ),
                 }}
             />
             <GameLibraryList
@@ -238,6 +241,7 @@ export default function GroupDetail(){
 
 
 const styles = StyleSheet.create({
+    headerActions: {flexDirection: "row", alignItems: "center", gap: 4},
     ratingRow: {
         flexDirection: "column",
         //marginTop: 4,

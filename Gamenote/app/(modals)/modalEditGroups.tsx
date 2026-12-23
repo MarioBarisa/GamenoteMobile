@@ -14,6 +14,8 @@ import {useGroups} from "@/context/GroupsContext";
 import {useUserGames} from "@/hooks/useUserGames";
 import {useTranslation} from "react-i18next";
 import SelectMenu from "@/components/SelectMenu";
+import GroupGameControls from "@/components/GroupGameControls";
+import {groupGameId, useGroupGamePicker} from "@/hooks/useGroupGamePicker";
 
 
 export default function ModalEditGroups() {
@@ -32,16 +34,17 @@ export default function ModalEditGroups() {
 
 function EditGroupForm({original}: {original: Group}) {
     const impact = useImpact();
-    const {t: tr} = useTranslation();
+    const {t: tr, i18n} = useTranslation();
     const {theme, themeColors: t} = useTheme();
     const {membershipOperations, getGamesInGroup, updateGroup, removeGroup} = useGroups();
     const [edits, setEdits] = useState<Partial<Group>>({});
     const form = {...original, ...edits};
     const gamesInGroup = getGamesInGroup(original.id);
-    const {games: allGames} = useUserGames();
+    const {games: allGames, isLoading, error, refresh} = useUserGames();
     const {activeSource} = useLocalMode();
 
     const {add, remove, isSelected, toggle} = useMembershipChanges(gamesInGroup);
+    const picker = useGroupGamePicker(allGames, i18n.language);
     const save = useFormSave(form.name !== original.name || form.type !== original.type ||
         (form.rating ?? null) !== (original.rating ?? null) || !!add.length || !!remove.length);
     const list = useRef<FlatList<Game>>(null);
@@ -52,8 +55,12 @@ function EditGroupForm({original}: {original: Group}) {
         Alert.alert(tr("editGame.errorTitle"), tr(saveError(error, activeSource === "local")));
     }
 
-    const [showAll, setShowAll] = useState(false);
-    const visibleGames = showAll ? allGames : allGames.slice(0, 5);
+    const selectedGameIds = allGames.filter(game => isSelected(groupGameId(game))).map(groupGameId);
+    const updateSelection = (ids: string[], selected: boolean) => {
+        for (const id of new Set(ids)) {
+            if (isSelected(id) !== selected) toggle(id);
+        }
+    };
 
     const handleSave = async () => {
         setAttempted(true);
@@ -120,8 +127,12 @@ function EditGroupForm({original}: {original: Group}) {
             automaticallyAdjustContentInsets={true}
             keyboardShouldPersistTaps="handled"
             automaticallyAdjustKeyboardInsets={true}
-            data={visibleGames}
-            keyExtractor={game => game.db_id ?? game.game_id}
+            data={picker.visibleGames}
+            keyExtractor={groupGameId}
+            ListEmptyComponent={isLoading ? <ActivityIndicator color={t.accent}/> : error ? undefined :
+                <Text style={{color: t.secondaryText, textAlign: "center", padding: 16}}>
+                    {tr(picker.filtersActive ? "ui.noMatch" : "search.rawgNoResults")}
+                </Text>}
             ListHeaderComponent={
                 <View style={styles.section}>
                     {attempted && !form.name?.trim() && <Text accessibilityRole="alert" style={{color: t.destructive}}>{tr("addGroup.nameMissingMsg")}</Text>}
@@ -166,13 +177,23 @@ function EditGroupForm({original}: {original: Group}) {
                     <View style={styles.gamesHeader}>
                         <Text style={[styles.label, {color: t.text}]}>{tr('editGroup.gamesLabel')}</Text>
                     </View>
+                    {error && <Pressable accessibilityRole="button" onPress={() => void refresh()}
+                        style={{alignItems: "center", paddingVertical: 8}}>
+                        <Text style={{color: t.secondaryText}}>{tr("ui.failed")}</Text>
+                        <Text style={{color: t.accent}}>{tr("ui.retry")}</Text>
+                    </Pressable>}
+                    <GroupGameControls picker={picker} selectedIds={selectedGameIds}
+                        onSelectedChange={updateSelection} saving={save.saving}/>
                 </View>
             }
             renderItem={({item: game}) => {
-                const id = game.db_id ?? game.game_id;
+                const id = groupGameId(game);
                 const isInGroup = isSelected(id);
                 return (
                     <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={[game.title, game.platform].filter(Boolean).join(", ")}
+                        accessibilityState={{selected: isInGroup}}
                         onPress={() => {
                             toggle(id);
                             if (Platform.OS === 'ios') {
@@ -200,16 +221,6 @@ function EditGroupForm({original}: {original: Group}) {
             }}
             ListFooterComponent={
                 <View style={styles.gamesFooter}>
-                    {allGames.length > 5 && (
-                        <Pressable
-                            onPress={() => setShowAll(prev => !prev)}
-                            style={{paddingVertical: 10, alignItems: 'center'}}
-                        >
-                            <Text style={{color: t.accent, flexShrink: 1, fontSize: 14, fontWeight: '600'}}>
-                                {showAll ? tr('editGroup.showLess') : tr('editGroup.showMore', {count: allGames.length - 5})}
-                            </Text>
-                        </Pressable>
-                    )}
                     <Pressable
                         disabled={save.saving} onPress={handleSave}
                         accessibilityLabel={tr('editGroup.saveA11y')}

@@ -748,6 +748,23 @@ test("Sharing covers private, first public username, scope changes, revocation a
     assert.equal(publicProfileUrl(revoked, "none"), "");
 });
 
+test("Group links preserve the public web route and require an active sharing scope", () => {
+    const {publicGroupUrl} = load("services/libraryShare.ts", {
+        "./supabase": {supabase: {}, requireSession: async () => {}},
+    });
+    const groupId = "95d7ffe5-ae1c-4c48-a715-1a71c1bd3fde";
+    for (const share_scope of ["library", "all"]) {
+        assert.equal(publicGroupUrl({username: "player-a", share_scope}, groupId),
+            `https://gamenote.eu/player-a?tab=groups&group=${groupId}`);
+    }
+    assert.equal(publicGroupUrl({username: "player-a", share_scope: "none"}, groupId), "");
+    assert.equal(publicGroupUrl(null, groupId), "");
+    assert.equal(publicGroupUrl({username: "player-a", share_scope: "library"}, ""), "");
+    assert.equal(publicGroupUrl({username: "bad/name", share_scope: "library"}, groupId), "");
+    assert.equal(publicGroupUrl({username: "player-a", share_scope: "library"}, "group /?"),
+        "https://gamenote.eu/player-a?tab=groups&group=group%20%2F%3F");
+});
+
 test("Both languages explain the public profile card, detailed statistics and how to revoke access", () => {
     const hr = require("../translations/hr.json").libraryShare;
     const en = require("../translations/en.json").libraryShare;
@@ -756,6 +773,30 @@ test("Both languages explain the public profile card, detailed statistics and ho
     for (const labels of [hr, en]) assert.ok(labels.scopeHint.includes(labels.none));
     assert.equal(hr.statsCategory, "Detaljna statistika");
     assert.equal(en.statsCategory, "Detailed stats");
+});
+
+test("Group sharing and picker controls have approved HR and EN copy", () => {
+    const hr = require("../translations/hr.json");
+    const en = require("../translations/en.json");
+    assert.equal(hr.groups.shareA11y, "Podijeli grupu");
+    assert.equal(en.groups.shareA11y, "Share group");
+    assert.equal(hr.groups.searchGames, "Pretraži po naslovu ili platformi");
+    assert.equal(en.groups.searchGames, "Search by title or platform");
+    assert.equal(hr.groups.selectFiltered, "Odaberi sve filtrirane igre");
+    assert.equal(en.groups.selectFiltered, "Select all filtered games");
+    assert.equal(hr.groups.clearFiltered, "Ukloni odabir filtriranih igara");
+    assert.equal(en.groups.clearFiltered, "Clear filtered selection");
+    assert.equal(hr.groups.selectedCount_one, "{{count}} odabrana igra");
+    assert.equal(hr.groups.selectedCount_few, "{{count}} odabrane igre");
+    assert.equal(hr.groups.selectedCount_other, "{{count}} odabranih igara");
+    assert.equal(en.groups.selectedCount_one, "{{count}} selected game");
+    assert.equal(en.groups.selectedCount_other, "{{count}} selected games");
+    assert.ok(hr.groups.shareDisabled.includes(hr.libraryShare.title));
+    assert.ok(hr.groups.shareDisabled.includes(hr.libraryShare.library));
+    assert.ok(hr.groups.shareDisabled.includes(hr.libraryShare.all));
+    assert.ok(en.groups.shareDisabled.includes(en.libraryShare.title));
+    assert.ok(en.groups.shareDisabled.includes(en.libraryShare.library));
+    assert.ok(en.groups.shareDisabled.includes(en.libraryShare.all));
 });
 
 test("A public link requires a valid profile and the server must confirm the requested scope", async () => {

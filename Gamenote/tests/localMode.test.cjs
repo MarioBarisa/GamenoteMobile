@@ -1121,7 +1121,8 @@ test("Sample groups and game details allow navigation without edit actions", con
         "@/constants/layout": {screenContent: {}}, "@/constants/theme": {colors: {light: {}}},
         "@/constants/navigationTheme": {useNavigationTheme: () => ({}), useGameDetailsOptions: () => ({})},
         "@/components/ScreenViewport": {ScreenFlatList: "list"}, "@/components/ScreenshotCarousel": {},
-        "@/components/SortMenu": {}, "@/components/GameLibraryList": {__esModule: true, default: "list"}, "@/context/settings": {useSettings: () => ({compactCards: true, display: {collapseDetails: false}})},
+        "@/components/SortMenu": {}, "@/components/GroupShareButton": {__esModule: true, default: "share"},
+        "@/components/GameLibraryList": {__esModule: true, default: "list"}, "@/context/settings": {useSettings: () => ({compactCards: true, display: {collapseDetails: false}})},
         "@/components/GameShareButton": {}, "@/components/ImageGallery": {},
     };
     const {default: Groups} = load("app/(tabs)/groups/_layout.tsx", imports);
@@ -1150,7 +1151,7 @@ test("Sample groups and game details allow navigation without edit actions", con
     assert.equal(list.tab, "groups");
     assert.equal(list.compact, true);
     assert.deepEqual(list.games, []);
-    assert.equal(action(group), undefined);
+    assert.ok(findElement(action(group)(), node => node.type === "share"));
     assert.equal(empty(group), undefined);
     const sample = hooks.render(Details);
     assert.equal(action(sample), undefined);
@@ -2775,6 +2776,69 @@ test("Hour shortcuts preserve the decimal part through save", async () => {
     assert.equal(findElement(edit.render(), node => node.props?.keyboardType === "decimal-pad").props.value, "17,14");
 });
 
+test("Add group bulk selection stays unique and survives save errors", async () => {
+    const hooks = modalHooks();
+    const jsx = (type, props) => ({type, props});
+    const games = [{db_id: "a", title: "A"}, {db_id: "b", title: "B"}];
+    const alerts = [];
+    let fail = true;
+    let created;
+    let membership;
+    let saved = false;
+    const {default: AddGroup} = load("app/(modals)/addGroupModal.tsx", {
+        react: hooks.react, "react/jsx-runtime": {jsx, jsxs: jsx},
+        "react-native": {StyleSheet: {create: value => value}, Platform: {OS: "test"},
+            Alert: {alert: (...args) => alerts.push(args)}},
+        "expo-router": {useRouter: () => ({back() {}})},
+        "expo-symbols": {}, "@/components/SelectMenu": {}, "@/constants/layout": {screenContent: {}},
+        "@/components/GroupGameControls": {__esModule: true, default: "controls"},
+        "@/hooks/useGroupGamePicker": {groupGameId: game => game.db_id ?? game.game_id,
+            useGroupGamePicker: () => ({visibleGames: games})},
+        "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
+        "@/context/localMode": {useLocalMode: () => ({activeSource: "cloud"})},
+        "@/context/theme": {useTheme: () => ({theme: "light", themeColors: {text: "text", accent: "accent", secondaryText: "secondary"}})},
+        "@/context/auth": {useAuth: () => ({user: {id: "player"}})},
+        "@/hooks/useUserGames": {useUserGames: () => ({games, isLoading: false, error: null, refresh: async () => {}})},
+        "@/context/GroupsContext": {useGroups: () => ({
+            addGroup: async data => {
+                if (fail) throw new Error("offline");
+                created = data;
+                return {id: "g", ...data};
+            },
+            membershipOperations: (field, id, add) => {
+                membership = {field, id, add};
+                return [async () => { saved = true; }];
+            },
+        })},
+    });
+    const render = () => hooks.render(AddGroup);
+    const controls = tree => findElement(tree.props.ListHeaderComponent, node => node.type === "controls").props;
+    const save = tree => findElement(tree.props.ListFooterComponent,
+        node => node.props?.accessibilityLabel === "addGroup.saveA11y").props.onPress();
+
+    let tree = render();
+    controls(tree).onSelectedChange(["a", "b", "a"], true);
+    tree = render();
+    assert.deepEqual(controls(tree).selectedIds, ["a", "b"]);
+    controls(tree).onSelectedChange(["a"], false);
+    tree = render();
+    assert.deepEqual(controls(tree).selectedIds, ["b"]);
+    controls(tree).onSelectedChange(["a"], true);
+    tree = render();
+    findElement(tree.props.ListHeaderComponent, node => node.props?.onChangeText).props.onChangeText(" My group ");
+    tree = render();
+    await save(tree);
+    assert.equal(alerts.length, 1);
+    assert.deepEqual(controls(render()).selectedIds, ["b", "a"]);
+
+    fail = false;
+    tree = render();
+    await save(tree);
+    assert.equal(created.name, "My group");
+    assert.deepEqual(membership, {field: "group_id", id: "g", add: ["b", "a"]});
+    assert.equal(saved, true);
+});
+
 async function checkGroupEdit(activeSource, rename = false) {
     const hooks = modalHooks();
     const jsx = (type, props) => ({type, props});
@@ -2787,7 +2851,10 @@ async function checkGroupEdit(activeSource, rename = false) {
         "react-native": {StyleSheet: {create: styles => styles}, Platform: {OS: "test"}},
         "expo-router": {useRouter: () => ({}), useLocalSearchParams: () => ({group: JSON.stringify({id: "g", name: "Test"})})},
         "expo-symbols": {}, "expo-haptics": {}, "@/components/SelectMenu": {}, "@/constants/layout": {screenContent: {}},
-        "react-i18next": {useTranslation: () => ({t: key => key})},
+        "@/components/GroupGameControls": {__esModule: true, default: "controls"},
+        "@/hooks/useGroupGamePicker": {groupGameId: game => game.db_id ?? game.game_id,
+            useGroupGamePicker: games => ({visibleGames: games})},
+        "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
         "@/context/localMode": {useLocalMode: () => ({activeSource})},
         "@/context/theme": {useTheme: () => ({themeColors: {}})},
         "@/hooks/useUserGames": {useUserGames: () => ({games: []})},
@@ -2826,6 +2893,160 @@ async function checkGroupEdit(activeSource, rename = false) {
 test("A delayed group refresh preserves untouched additions and removals during editing", () => checkGroupEdit("local"));
 test("Promjena članstva u cloudu preskače upis grupe", () => checkGroupEdit("cloud"));
 test("Preimenovanje grupe ne vraća zastarjelu ocjenu i vrstu", () => checkGroupEdit("cloud", true));
+
+test("Group picker bulk actions use visible IDs and retain the total selected count", () => {
+    const jsx = (type, props) => ({type, props});
+    const calls = [];
+    const picker = {
+        query: "", setQuery() {}, platform: "Nintendo Switch", setPlatform() {},
+        status: "playing", setStatus() {}, sort: "az", setSort() {},
+        platforms: ["Nintendo Switch", "PC"],
+        visibleGames: [{db_id: "a", title: "A"}, {db_id: "b", title: "B"}],
+        filtersActive: true, reset() {},
+    };
+    const {default: Controls} = load("components/GroupGameControls.tsx", {
+        react: {}, "react/jsx-runtime": {jsx, jsxs: jsx},
+        "react-native": {Pressable: "button", TextInput: "input", Text: "text", View: "view", StyleSheet: {create: value => value}},
+        "expo-symbols": {},
+        "react-i18next": {useTranslation: () => ({t: (key, options) => options?.count === undefined ? key : `${key}:${options.count}`})},
+        "@/common/StatusCommons": statusCommons,
+        "@/context/theme": {useTheme: () => ({themeColors: {card: "card", secondaryText: "secondary", text: "text", accent: "accent"}})},
+        "@/hooks/useImpact": {useImpact: () => () => {}},
+        "@/hooks/useGroupGamePicker": {groupGameId: game => game.db_id ?? game.game_id, useGroupGamePicker() {}},
+        "@/utils/library": {sortKeys: ["az"]},
+        "@/components/SelectMenu": {__esModule: true, default: "select"},
+        "@/components/SortMenu": {__esModule: true, default: "sort"},
+    });
+    const render = selectedIds => Controls({picker, selectedIds,
+        onSelectedChange: (ids, selected) => calls.push({ids, selected})});
+    let tree = render(["hidden", "a"]);
+    findElement(tree, node => node.props?.accessibilityLabel === "groups.selectFiltered").props.onPress();
+    assert.deepEqual(calls[0], {ids: ["a", "b"], selected: true});
+    assert.ok(findElement(tree, node => node.props?.children === "groups.selectedCount:2"));
+    const playing = findElement(tree, node => node.props?.accessibilityLabel === "Playing");
+    assert.equal(playing.props.accessibilityState.selected, true);
+    assert.ok(playing.props.style.some(style => style?.backgroundColor === `${statusCommons.STATUS_CONFIG.playing.bg}30`));
+    tree = render(["hidden", "a", "b"]);
+    assert.ok(findElement(tree, node => node.props?.children === "groups.selectedCount:3"));
+    findElement(tree, node => node.props?.accessibilityLabel === "groups.clearFiltered").props.onPress();
+    assert.deepEqual(calls[1], {ids: ["a", "b"], selected: false});
+});
+
+test("Group share enforces cloud ownership, scope, retry and native cancellation", async () => {
+    const hooks = modalHooks();
+    const jsx = (type, props) => ({type, props});
+    let focus, cleanup;
+    let user = {id: "player"};
+    let local = false;
+    let settings = {username: "player-a", share_scope: "library"};
+    let shareError = false;
+    const pending = [], shareCalls = [], copyCalls = [], alerts = [], routes = [];
+    const library = load("services/libraryShare.ts", {
+        "./supabase": {supabase: {}, requireSession: async () => {}},
+    });
+    const {default: Button} = load("components/GroupShareButton.tsx", {
+        react: {...hooks.react, useCallback: callback => callback},
+        "react/jsx-runtime": {jsx, jsxs: jsx},
+        "react-native": {
+            ActivityIndicator: "spinner", Pressable: "button", StyleSheet: {create: value => value},
+            Share: {share: async content => {
+                shareCalls.push(content);
+                if (shareError) throw new Error("offline");
+                return {action: "dismissedAction"};
+            }},
+            Alert: {alert: (...args) => alerts.push(args)},
+        },
+        "expo-router": {useFocusEffect: callback => { focus = callback; }, useRouter: () => ({push: route => routes.push(route)})},
+        "expo-symbols": {},
+        "react-i18next": {useTranslation: () => ({t: key => key})},
+        "@/context/auth": {useAuth: () => ({user})},
+        "@/context/localMode": {useLocalMode: () => ({activeSource: local ? "local" : "cloud"})},
+        "@/context/theme": {useTheme: () => ({themeColors: {accent: "accent", text: "text", secondaryText: "secondary"}})},
+        "@/hooks/useCopy": {useCopy: () => ({copy: async (key, value) => { copyCalls.push([key, value]); }, copied: ""})},
+        "@/services/libraryShare": {...library, loadShareSettings: () => new Promise((resolve, reject) => pending.push({resolve, reject}))},
+    });
+    const group = {id: "95d7ffe5-ae1c-4c48-a715-1a71c1bd3fde", user_id: "player", name: "Group", type: null, rating: null, created_at: null};
+    let currentGroup = group;
+    const render = () => hooks.render(() => {
+        const wrapper = Button({group: currentGroup});
+        if (!wrapper) return null;
+        return typeof wrapper.type === "function" ? wrapper.type(wrapper.props) : wrapper;
+    });
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    const reload = () => {
+        cleanup?.();
+        cleanup = focus();
+    };
+    const resolveLoad = async () => {
+        pending.shift().resolve(settings);
+        await flush();
+    };
+    const shareButton = tree => findElement(tree, node => node.props?.accessibilityLabel === "groups.shareA11y");
+    const url = `https://gamenote.eu/player-a?tab=groups&group=${group.id}`;
+
+    assert.equal(render().type, "spinner");
+    cleanup = focus();
+    const stale = pending.shift();
+    reload();
+    stale.resolve(settings);
+    await flush();
+    assert.equal(render().type, "spinner");
+    await resolveLoad();
+    const button = shareButton(render());
+    button.props.onPress();
+    button.props.onPress();
+    await flush();
+    assert.deepEqual(shareCalls, [{url}]);
+    assert.equal(alerts.length, 0);
+    shareButton(render()).props.onLongPress();
+    await flush();
+    assert.deepEqual(copyCalls, [["group", url]]);
+
+    shareError = true;
+    shareButton(render()).props.onPress();
+    await flush();
+    assert.equal(alerts.at(-1)[0], "libraryShare.shareError");
+    shareError = false;
+
+    settings = {username: "player-a", share_scope: "none"};
+    reload();
+    await resolveLoad();
+    const disabled = shareButton(render());
+    const sharesBefore = shareCalls.length;
+    disabled.props.onPress();
+    disabled.props.onLongPress();
+    assert.equal(shareCalls.length, sharesBefore);
+    assert.equal(copyCalls.length, 1);
+    const disabledAlert = alerts.at(-1);
+    assert.equal(disabledAlert[0], "groups.shareA11y");
+    assert.equal(disabledAlert[1], "groups.shareDisabled");
+    disabledAlert[2][1].onPress();
+    assert.deepEqual(routes, ["/(modals)/shareProfileModal"]);
+
+    settings = {username: "player-a", share_scope: "all"};
+    reload();
+    pending.shift().reject(new Error("offline"));
+    await flush();
+    findElement(render(), node => node.props?.accessibilityLabel === "ui.retry").props.onPress();
+    const loadAlert = alerts.at(-1);
+    assert.equal(loadAlert[0], "libraryShare.loadError");
+    loadAlert[2][1].onPress();
+    await resolveLoad();
+    assert.ok(shareButton(render()));
+
+    local = true;
+    assert.equal(render(), null);
+    local = false;
+    user = null;
+    assert.equal(render(), null);
+    user = {id: "other"};
+    assert.equal(render(), null);
+    user = {id: "player"};
+    currentGroup = {...group, id: "local-id"};
+    assert.equal(render(), null);
+    currentGroup = {...group, user_id: "other"};
+    assert.equal(render(), null);
+});
 
 test("Reverting sharing to none disables both Save and the dirty guard after entering a name", async () => {
     const hooks = modalHooks();
