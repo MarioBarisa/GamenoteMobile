@@ -383,7 +383,9 @@ test("A deletion on the first cloud page preserves the local edits and links of 
     assert.ok((await saved()).game_groups.some(link => link.game_id === lastGame.db_id && link.group_id === group.id));
 });
 
-function localSettings(mode, data = {}, backup = {}, preferences = {}) {
+function localSettings(mode, data = {}, backup = {}, preferences = {}, language = "en") {
+    const {storageSize} = require(`../translations/${language}.json`).screens.localMode;
+    const translate = (key, options) => key === "screens.localMode.storageSize" ? storageSize.replace("{{size}}", options.size) : key;
     const element = (type, props, key) => ({type, props, key});
     const ModalButton = Symbol("ModalButton");
     let actions, background, unmount, alertTitle;
@@ -404,7 +406,7 @@ function localSettings(mode, data = {}, backup = {}, preferences = {}) {
         },
         "expo-image": {},
         "expo-symbols": {},
-        "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
+        "react-i18next": {useTranslation: () => ({t: translate, i18n: {language}})},
         "@/components/AccountModal": {ModalButton},
         "@/services/igdbApi": {removeIgdbCredentials: async () => {}},
         "@/components/IgdbCredentialsForm": {},
@@ -437,6 +439,14 @@ test("The iOS alert requires explicit confirmation before deleting the local pro
     assert.equal(buttons[1].style, "destructive");
     await buttons[1].onPress();
     assert.equal(deletions, 1);
+});
+
+test("Local database size is displayed in megabytes with localized units", () => {
+    const mode = {document: {profile: {}, games: [], platforms: []}, storageSize: 1536 * 1024};
+    for (const [language, expected] of [["hr", "Veličina baze: 1,5 MB"], ["en", "Database size: 1.5 MB"]]) {
+        const screen = localSettings(mode, {}, {}, {}, language);
+        assert.ok(findElement(screen.tree, node => node.props?.children === expected));
+    }
 });
 
 test("Only a readable database with damaged data offers confirmed recovery in local settings", async () => {
@@ -1093,6 +1103,7 @@ test("Sample groups and game details allow navigation without edit actions", con
     const hooks = modalHooks();
     const jsx = (type, props) => ({type, props});
     const {PLACEHOLDER_GAMES: games} = load("constants/PLACEHOLDER_GAMES.ts", {});
+    const groupFixture = {id: "group", name: "Sample", rating: null};
     let canEditLibrary = false;
     const routes = [];
     const imports = {
@@ -1114,14 +1125,15 @@ test("Sample groups and game details allow navigation without edit actions", con
         "@/hooks/useLocalScreenshots": {useLocalScreenshots: () => ({photos: []})},
         "@/hooks/useUserGames": {useUserGames: () => ({games})},
         "@/context/GroupsContext": {useGroups: () => ({
-            getGroupsForGame: () => [], groups: [{id: "group", name: "Sample"}], getGamesInGroup: () => [],
+            getGroupsForGame: () => [], groups: [groupFixture], getGamesInGroup: () => [],
         })},
-        "@/context/theme": {useTheme: () => ({theme: "light", themeColors: {}})},
+        "@/context/theme": {useTheme: () => ({theme: "light", themeColors: {secondaryText: "secondary"}})},
         "@/common/StatusCommons": statusCommons, "@/common/ProgressSources": progress,
         "@/constants/layout": {screenContent: {}}, "@/constants/theme": {colors: {light: {}}},
         "@/constants/navigationTheme": {useNavigationTheme: () => ({}), useGameDetailsOptions: () => ({})},
         "@/components/ScreenViewport": {ScreenFlatList: "list"}, "@/components/ScreenshotCarousel": {},
-        "@/components/SortMenu": {}, "@/components/GameLibraryList": {__esModule: true, default: "list"}, "@/context/settings": {useSettings: () => ({compactCards: true, display: {collapseDetails: false}})},
+        "@/components/SortMenu": {}, "@/components/GroupShareButton": {__esModule: true, default: "share"},
+        "@/components/GameLibraryList": {__esModule: true, default: "list"}, "@/context/settings": {useSettings: () => ({compactCards: true, display: {collapseDetails: false}})},
         "@/components/GameShareButton": {}, "@/components/ImageGallery": {},
     };
     const {default: Groups} = load("app/(tabs)/groups/_layout.tsx", imports);
@@ -1141,12 +1153,37 @@ test("Sample groups and game details allow navigation without edit actions", con
         groupHooks.render(Group);
         return groupHooks.render(Group);
     };
+    const groupStars = tree => {
+        const stars = [];
+        const visit = node => {
+            if (!node || typeof node !== "object") return;
+            if (Array.isArray(node)) {
+                node.forEach(visit);
+                return;
+            }
+            if (node.props?.name === "star" || node.props?.name === "star.fill") stars.push({name: node.props.name, tintColor: node.props.tintColor});
+            visit(node.props?.children);
+        };
+        visit(tree);
+        return stars;
+    };
     const {default: Details} = load("components/GameDetailsScreen.tsx", imports);
     const action = tree => findElement(tree, node => node.type === "header").props.options.headerRight;
     const empty = tree => findElement(tree, node => node.type === "list").props.empty;
     assert.equal(action(Groups()), undefined);
     const group = renderGroup();
     const list = findElement(group, node => node.type === "list").props;
+    assert.deepEqual(groupStars(list.ListHeaderComponent), Array(5).fill({name: "star", tintColor: "secondary"}));
+    groupFixture.rating = 3;
+    const ratedList = findElement(renderGroup(), node => node.type === "list").props;
+    assert.deepEqual(groupStars(ratedList.ListHeaderComponent), [
+        {name: "star.fill", tintColor: "#FF9F0A"},
+        {name: "star.fill", tintColor: "#FF9F0A"},
+        {name: "star.fill", tintColor: "#FF9F0A"},
+        {name: "star", tintColor: "secondary"},
+        {name: "star", tintColor: "secondary"},
+    ]);
+    groupFixture.rating = null;
     assert.equal(list.tab, "groups");
     assert.equal(list.compact, true);
     assert.deepEqual(list.games, []);
@@ -1177,7 +1214,7 @@ test("Sample groups and game details allow navigation without edit actions", con
     assert.equal(JSON.parse(routes[0].params.game).id, "143613");
     canEditLibrary = true;
     assert.equal(typeof action(Groups()), "function");
-    assert.equal(typeof action(renderGroup()), "function");
+    assert.ok(findElement(action(renderGroup())(), node => node.type === "share"));
     assert.equal(typeof empty(renderGroup()).props.onPress, "function");
     assert.equal(action(hooks.render(Details)), undefined);
     games[0].db_id = "saved";
@@ -2389,18 +2426,20 @@ test("Removing both automatic dates survives status changes, save and unrelated 
 });
 
 test("Group changes and local membership changes commit or fail together", async () => {
-    const {data} = fixture();
+    const {data, reopen} = fixture();
     const one = await data.addLocalGame(game("One"));
     const two = await data.addLocalGame(game("Two"));
-    const group = await data.createLocalGroup({name: "Old"}, [one.db_id]);
+    const three = await data.addLocalGame(game("Three"));
+    const group = await data.createLocalGroup({name: "Old", rating: 3}, [one.db_id, three.db_id]);
     await assert.rejects(data.updateLocalGroup(group.id, {name: "Invalid"}, {remove: [one.db_id], add: ["missing"]}));
     const original = await data.loadLocalData();
     assert.equal(original.groups[0].name, "Old");
-    assert.equal(original.game_groups[0].game_id, one.db_id);
-    await data.updateLocalGroup(group.id, {name: "New"}, {remove: [one.db_id], add: [two.db_id]});
-    const updated = await data.loadLocalData();
+    assert.deepEqual(original.game_groups.map(link => link.game_id).sort(), [one.db_id, three.db_id].sort());
+    await data.updateLocalGroup(group.id, {name: "New", rating: null}, {remove: [one.db_id], add: [two.db_id]});
+    const updated = await reopen().loadLocalData();
     assert.equal(updated.groups[0].name, "New");
-    assert.deepEqual(updated.game_groups.map(link => link.game_id), [two.db_id]);
+    assert.equal(updated.groups[0].rating, null);
+    assert.deepEqual(updated.game_groups.map(link => link.game_id).sort(), [two.db_id, three.db_id].sort());
 });
 
 test("Numeric shortcuts modify only the form and preserve decimal playtime and status", async () => {
@@ -2775,22 +2814,98 @@ test("Hour shortcuts preserve the decimal part through save", async () => {
     assert.equal(findElement(edit.render(), node => node.props?.keyboardType === "decimal-pad").props.value, "17,14");
 });
 
+test("Add group bulk selection stays unique and survives save errors", async () => {
+    const hooks = modalHooks();
+    const jsx = (type, props) => ({type, props});
+    let games = ["a", "b", "gone"].map(db_id => ({db_id, title: db_id, game_id: "same-title"}));
+    const alerts = [];
+    let fail = true;
+    let created;
+    let membership;
+    let saved = false;
+    const {default: AddGroup} = load("app/(modals)/addGroupModal.tsx", {
+        react: hooks.react, "react/jsx-runtime": {jsx, jsxs: jsx},
+        "react-native": {StyleSheet: {create: value => value}, Platform: {OS: "test"}, FlatList: "list", View: "view",
+            Alert: {alert: (...args) => alerts.push(args)}},
+        "react-native-safe-area-context": {useSafeAreaInsets: () => ({bottom: 0})},
+        "expo-router": {useRouter: () => ({back() {}}), Stack: {Screen: "screen"}},
+        "expo-symbols": {}, "@/components/SelectMenu": {}, "@/constants/layout": {screenContent: {}},
+        "@/components/GroupGameControls": {__esModule: true, default: "controls"},
+        "@/hooks/useGroupGamePicker": load("hooks/useGroupGamePicker.ts", {react: {...hooks.react, useMemo: fn => fn()}}),
+        "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
+        "@/context/localMode": {useLocalMode: () => ({activeSource: "cloud"})},
+        "@/context/theme": {useTheme: () => ({theme: "light", themeColors: {text: "text", accent: "accent", secondaryText: "secondary"}})},
+        "@/context/auth": {useAuth: () => ({user: {id: "player"}})},
+        "@/hooks/useUserGames": {useUserGames: () => ({games: [...games, {game_id: "pending", title: "New"}], confirmedGames: games})},
+        "@/context/GroupsContext": {useGroups: () => ({
+            addGroup: async data => {
+                if (fail) throw new Error("offline");
+                created = data;
+                return {id: "g", ...data};
+            },
+            membershipOperations: (field, id, add) => {
+                membership = {field, id, add};
+                return [async () => { saved = true; }];
+            },
+        })},
+    });
+    const render = () => hooks.render(AddGroup);
+    const list = tree => findElement(tree, node => node.type === "list");
+    const controls = tree => findElement(list(tree).props.ListHeaderComponent, node => node.type === "controls").props;
+    const saveButton = tree => findElement(list(tree).props.ListFooterComponent, node => node.props?.accessibilityLabel === "addGroup.saveA11y");
+    const headerSave = tree => findElement(tree, node => node.type === "screen").props.options.headerRight();
+    const save = tree => saveButton(tree).props.onPress();
+
+    let tree = render();
+    assert.ok(saveButton(tree));
+    assert.equal(headerSave(tree).props.accessibilityLabel, "addGroup.saveA11y");
+    controls(tree).onSelectedChange(["a", "b", "a", "gone"], true);
+    controls(tree).picker.setQuery("b");
+    games = games.filter(game => game.db_id !== "gone");
+    tree = render();
+    assert.deepEqual(controls(tree).selectedIds, ["a", "b"]);
+    assert.deepEqual(list(tree).props.data.map(game => game.db_id), ["b"]);
+    controls(tree).picker.reset();
+    assert.deepEqual(list(render()).props.data.map(game => game.db_id), ["a", "b"]);
+    controls(tree).onSelectedChange(["a"], false);
+    tree = render();
+    assert.deepEqual(controls(tree).selectedIds, ["b"]);
+    controls(tree).onSelectedChange(["a"], true);
+    tree = render();
+    findElement(list(tree).props.ListHeaderComponent, node => node.props?.onChangeText).props.onChangeText(" My group ");
+    tree = render();
+    await save(tree);
+    assert.equal(alerts.length, 1);
+    assert.deepEqual(controls(render()).selectedIds, ["b", "a"]);
+
+    fail = false;
+    tree = render();
+    await headerSave(tree).props.onPress();
+    assert.equal(created.name, "My group");
+    assert.deepEqual(membership, {field: "group_id", id: "g", add: ["b", "a"]});
+    assert.equal(saved, true);
+});
+
 async function checkGroupEdit(activeSource, rename = false) {
     const hooks = modalHooks();
     const jsx = (type, props) => ({type, props});
     let ids = ["a", "removed"];
+    let games = ["a", "b", "c", "gone"].map(db_id => ({db_id, title: db_id}));
     let groups = [];
     let metadata;
     let changes;
     const {default: Group} = load("app/(modals)/modalEditGroups.tsx", {
         react: hooks.react, "react/jsx-runtime": {jsx, jsxs: jsx},
-        "react-native": {StyleSheet: {create: styles => styles}, Platform: {OS: "test"}},
-        "expo-router": {useRouter: () => ({}), useLocalSearchParams: () => ({group: JSON.stringify({id: "g", name: "Test"})})},
+        "react-native": {StyleSheet: {create: styles => styles}, Platform: {OS: "test"}, FlatList: "list", View: "view"},
+        "react-native-safe-area-context": {useSafeAreaInsets: () => ({bottom: 0})},
+        "expo-router": {useRouter: () => ({}), useLocalSearchParams: () => ({group: JSON.stringify({id: "g", name: "Test"})}), Stack: {Screen: "screen"}},
         "expo-symbols": {}, "expo-haptics": {}, "@/components/SelectMenu": {}, "@/constants/layout": {screenContent: {}},
-        "react-i18next": {useTranslation: () => ({t: key => key})},
+        "@/components/GroupGameControls": {__esModule: true, default: "controls"},
+        "@/hooks/useGroupGamePicker": load("hooks/useGroupGamePicker.ts", {react: {...hooks.react, useMemo: fn => fn()}}),
+        "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
         "@/context/localMode": {useLocalMode: () => ({activeSource})},
         "@/context/theme": {useTheme: () => ({themeColors: {}})},
-        "@/hooks/useUserGames": {useUserGames: () => ({games: []})},
+        "@/hooks/useUserGames": {useUserGames: () => ({games, confirmedGames: games})},
         "@/context/GroupsContext": {useGroups: () => ({
             groups, isLoading: !groups.length, getGamesInGroup: () => ids,
             updateGroup: async (_, patch, delta) => { metadata = patch; changes = delta; },
@@ -2802,12 +2917,15 @@ async function checkGroupEdit(activeSource, rename = false) {
         })},
     });
     const render = () => hooks.render(() => renderEditor(Group));
-    assert.equal(render().props.ListHeaderComponent, undefined);
+    const list = tree => findElement(tree, node => node.type === "list");
+    assert.equal(list(render()), undefined);
     groups = [{id: "g", name: "Current", type: "collection", rating: 2}];
-    const name = () => findElement(render().props.ListHeaderComponent, node => node.props?.onChangeText).props;
+    const name = () => findElement(list(render()).props.ListHeaderComponent, node => node.props?.onChangeText).props;
     assert.equal(name().value, "Current");
-    const row = id => render().props.renderItem({item: {db_id: id, title: id}});
+    const row = id => list(render()).props.renderItem({item: {db_id: id, title: id}});
     row("b").props.onPress();
+    row("gone").props.onPress();
+    games = games.filter(game => game.db_id !== "gone");
     row("a").props.onPress();
     row("a").props.onPress();
     ids = ["a", "c"];
@@ -2815,8 +2933,15 @@ async function checkGroupEdit(activeSource, rename = false) {
     if (rename) name().onChangeText(" My group ");
     groups = [{id: "g", name: "Renamed", type: "trilogy", rating: 4}];
     assert.equal(name().value, rename ? " My group " : "Renamed");
-    const footer = render().props.ListFooterComponent;
-    await findElement(footer, node => node.props?.accessibilityLabel === "editGroup.saveA11y").props.onPress();
+    const tree = render();
+    const footer = list(tree).props.ListFooterComponent;
+    const saveButton = findElement(footer, node => node.props?.accessibilityLabel === "editGroup.saveA11y");
+    const deleteButton = findElement(footer, node => node.props?.accessibilityLabel === "editGroup.deleteA11y");
+    assert.ok(saveButton && deleteButton);
+    const headerSave = findElement(tree, node => node.type === "screen").props.options.headerRight();
+    assert.equal(headerSave.props.accessibilityLabel, "editGroup.saveA11y");
+    assert.equal(headerSave.props.disabled, false);
+    await (rename ? headerSave : saveButton).props.onPress();
     if (rename) assert.deepEqual(metadata, {name: "My group"});
     else if (activeSource === "cloud") assert.equal(metadata, undefined);
     else assert.deepEqual(metadata, {});
@@ -2826,6 +2951,210 @@ async function checkGroupEdit(activeSource, rename = false) {
 test("A delayed group refresh preserves untouched additions and removals during editing", () => checkGroupEdit("local"));
 test("Promjena članstva u cloudu preskače upis grupe", () => checkGroupEdit("cloud"));
 test("Preimenovanje grupe ne vraća zastarjelu ocjenu i vrstu", () => checkGroupEdit("cloud", true));
+
+test("Group picker bulk actions use visible IDs and retain the total selected count", () => {
+    const jsx = (type, props) => ({type, props});
+    const calls = [];
+    const statusCalls = [];
+    const picker = {
+        query: "", setQuery() {}, platform: "Nintendo Switch", setPlatform() {},
+        status: "playing", setStatus: update => statusCalls.push(update), sort: "az", setSort() {},
+        platforms: ["Nintendo Switch", "PC"],
+        visibleGames: [{db_id: "a", title: "A"}, {db_id: "b", title: "B"}],
+        filtersActive: true, reset() {},
+    };
+    const {default: Controls} = load("components/GroupGameControls.tsx", {
+        react: {}, "react/jsx-runtime": {jsx, jsxs: jsx},
+        "react-native": {Pressable: "button", TextInput: "input", Text: "text", View: "view", StyleSheet: {create: value => value},
+            useWindowDimensions: () => ({width: 390, height: 844})},
+        "expo-symbols": {},
+        "react-i18next": {useTranslation: () => ({t: (key, options) => options?.count === undefined ? key : `${key}:${options.count}`})},
+        "@/common/StatusCommons": statusCommons,
+        "@/context/theme": {useTheme: () => ({themeColors: {card: "card", secondaryText: "secondary", text: "text", accent: "accent"}})},
+        "@/hooks/useImpact": {useImpact: () => () => {}},
+        "@/hooks/useGroupGamePicker": {groupGameId: game => game.db_id ?? game.game_id, useGroupGamePicker() {}},
+        "@/utils/library": {sortKeys: ["az"]},
+        "@/components/SelectMenu": {__esModule: true, default: "select"},
+        "@/components/SortMenu": {__esModule: true, default: "sort"},
+        "@/components/PlatformIcon": {__esModule: true, default: "platformIcon", usePlatformColor: () => "platformColor"},
+    });
+    const render = selectedIds => Controls({picker, selectedIds,
+        onSelectedChange: (ids, selected) => calls.push({ids, selected})});
+    let tree = render(["hidden", "a"]);
+    findElement(tree, node => node.props?.accessibilityLabel === "groups.selectFiltered").props.onPress();
+    assert.deepEqual(calls[0], {ids: ["a", "b"], selected: true});
+    assert.ok(findElement(tree, node => node.props?.children === "groups.selectedCount:2"));
+    const statusMenu = findElement(tree, node => node.props?.accessibilityLabel === "groups.filterStatusA11y");
+    assert.equal(statusMenu.props.selected, "playing");
+    assert.equal(statusMenu.props.trigger.props.name, "play.circle");
+    assert.equal(statusMenu.props.trigger.props.tintColor, statusCommons.STATUS_CONFIG.playing.bg);
+    assert.equal(statusMenu.props.trigger.props.size, 22);
+    assert.deepEqual(statusMenu.props.options.map(option => option.value),
+        ["all", "playing", "paused", "completed", "dropped", "backlog", "wishlist"]);
+    statusMenu.props.onSelect("playing");
+    assert.equal(statusCalls[0]("playing"), null);
+    statusMenu.props.onSelect("paused");
+    assert.equal(statusCalls[1]("playing"), "paused");
+    statusMenu.props.onSelect("all");
+    assert.equal(statusCalls[2], null);
+    const idleTree = Controls({picker: {...picker, status: null, platform: null}, selectedIds: [], onSelectedChange() {}});
+    const idleMenu = findElement(idleTree, node => node.props?.accessibilityLabel === "groups.filterStatusA11y");
+    assert.equal(idleMenu.props.selected, "all");
+    assert.equal(idleMenu.props.trigger.props.name, "line.3.horizontal.decrease.circle");
+    const statusLabel = statusMenu.props.triggerLabel;
+    assert.equal(statusLabel.props.children, "Playing");
+    assert.ok(statusLabel.props.style.some(style => style?.fontWeight === "700"));
+    assert.ok(statusLabel.props.style.some(style => style?.color === statusCommons.STATUS_CONFIG.playing.bg));
+    assert.equal(statusMenu.props.triggerStyle.backgroundColor, "card");
+    assert.equal(idleMenu.props.triggerLabel.props.children, "groups.allStatuses");
+    const platformMenu = findElement(tree, node => node.props?.accessibilityLabel === "groups.filterPlatformA11y");
+    assert.equal(platformMenu.props.trigger.props.size, 22);
+    assert.equal(platformMenu.props.triggerLabel.props.children, "Nintendo Switch");
+    assert.equal(platformMenu.props.triggerLabel.props.adjustsFontSizeToFit, true);
+    assert.ok(platformMenu.props.triggerLabel.props.style.some(style => style?.fontWeight === "700"));
+    assert.ok(platformMenu.props.triggerLabel.props.style.some(style => style?.color === "platformColor"));
+    assert.equal(platformMenu.props.triggerStyle.backgroundColor, "card");
+    const idlePlatformMenu = findElement(idleTree, node => node.props?.accessibilityLabel === "groups.filterPlatformA11y");
+    assert.equal(idlePlatformMenu.props.triggerLabel.props.children, "favorites.allGames");
+    assert.equal(idlePlatformMenu.props.trigger.props.name, "gamecontroller.fill");
+    tree = render(["hidden", "a", "b"]);
+    assert.ok(findElement(tree, node => node.props?.children === "groups.selectedCount:3"));
+    findElement(tree, node => node.props?.accessibilityLabel === "groups.clearFiltered").props.onPress();
+    assert.deepEqual(calls[1], {ids: ["a", "b"], selected: false});
+});
+
+test("Group picker defaults to newest added first", () => {
+    const hooks = modalHooks();
+    const {useGroupGamePicker} = load("hooks/useGroupGamePicker.ts", {
+        react: {...hooks.react, useMemo: fn => fn()},
+        "@/utils/library": load("utils/library.ts", {}),
+    });
+    let picker;
+    hooks.render(() => {
+        picker = useGroupGamePicker([
+            {db_id: "a", title: "A", created_at: "2024-01-01T00:00:00Z"},
+            {db_id: "b", title: "B", created_at: "2024-06-01T00:00:00Z"},
+        ], "en");
+    });
+    assert.equal(picker.sort, "newest");
+    assert.deepEqual(picker.visibleGames.map(game => game.db_id), ["b", "a"]);
+});
+
+test("Group share enforces cloud ownership, scope, retry and native cancellation", async () => {
+    const hooks = modalHooks();
+    const jsx = (type, props) => ({type, props});
+    let focus, cleanup;
+    let user = {id: "player"};
+    let local = false;
+    let settings = {username: "player-a", share_scope: "library"};
+    let shareError = false;
+    const pending = [], shareCalls = [], copyCalls = [], alerts = [], routes = [];
+    const library = load("services/libraryShare.ts", {
+        "./supabase": {supabase: {}, requireSession: async () => {}},
+    });
+    const {default: Button} = load("components/GroupShareButton.tsx", {
+        react: {...hooks.react, useCallback: callback => callback},
+        "react/jsx-runtime": {jsx, jsxs: jsx},
+        "react-native": {
+            ActivityIndicator: "spinner", Pressable: "button", StyleSheet: {create: value => value},
+            Share: {share: async content => {
+                shareCalls.push(content);
+                if (shareError) throw new Error("offline");
+                return {action: "dismissedAction"};
+            }},
+            Alert: {alert: (...args) => alerts.push(args)},
+        },
+        "expo-router": {useFocusEffect: callback => { focus = callback; }, useRouter: () => ({push: route => routes.push(route)})},
+        "expo-symbols": {},
+        "react-i18next": {useTranslation: () => ({t: key => key})},
+        "@/context/auth": {useAuth: () => ({user})},
+        "@/context/localMode": {useLocalMode: () => ({activeSource: local ? "local" : "cloud"})},
+        "@/context/theme": {useTheme: () => ({themeColors: {accent: "accent", text: "text", secondaryText: "secondary"}})},
+        "@/hooks/useCopy": {useCopy: () => ({copy: async (key, value) => { copyCalls.push([key, value]); }, copied: ""})},
+        "@/services/libraryShare": {...library, loadShareSettings: () => new Promise((resolve, reject) => pending.push({resolve, reject}))},
+    });
+    const group = {id: "95d7ffe5-ae1c-4c48-a715-1a71c1bd3fde", user_id: "player", name: "Group", type: null, rating: null, created_at: null};
+    let currentGroup = group;
+    const render = () => hooks.render(() => {
+        const wrapper = Button({group: currentGroup});
+        if (!wrapper) return null;
+        return typeof wrapper.type === "function" ? wrapper.type(wrapper.props) : wrapper;
+    });
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    const reload = () => {
+        cleanup?.();
+        cleanup = focus();
+    };
+    const resolveLoad = async () => {
+        pending.shift().resolve(settings);
+        await flush();
+    };
+    const shareButton = tree => findElement(tree, node => node.props?.accessibilityLabel === "groups.shareA11y");
+    const url = `https://gamenote.eu/player-a?tab=groups&group=${group.id}`;
+
+    assert.equal(render().type, "spinner");
+    cleanup = focus();
+    const stale = pending.shift();
+    reload();
+    stale.resolve(settings);
+    await flush();
+    assert.equal(render().type, "spinner");
+    await resolveLoad();
+    const button = shareButton(render());
+    button.props.onPress();
+    button.props.onPress();
+    await flush();
+    assert.deepEqual(shareCalls, [{url}]);
+    assert.equal(alerts.length, 0);
+    shareButton(render()).props.onLongPress();
+    await flush();
+    assert.deepEqual(copyCalls, [["group", url]]);
+
+    shareError = true;
+    shareButton(render()).props.onPress();
+    await flush();
+    assert.equal(alerts.at(-1)[0], "libraryShare.shareError");
+    shareError = false;
+
+    settings = {username: "player-a", share_scope: "none"};
+    reload();
+    await resolveLoad();
+    const disabled = shareButton(render());
+    const sharesBefore = shareCalls.length;
+    disabled.props.onPress();
+    disabled.props.onLongPress();
+    assert.equal(shareCalls.length, sharesBefore);
+    assert.equal(copyCalls.length, 1);
+    const disabledAlert = alerts.at(-1);
+    assert.equal(disabledAlert[0], "groups.shareA11y");
+    assert.equal(disabledAlert[1], "groups.shareDisabled");
+    disabledAlert[2][1].onPress();
+    assert.deepEqual(routes, ["/(modals)/shareProfileModal"]);
+
+    settings = {username: "player-a", share_scope: "all"};
+    reload();
+    pending.shift().reject(new Error("offline"));
+    await flush();
+    findElement(render(), node => node.props?.accessibilityLabel === "ui.retry").props.onPress();
+    const loadAlert = alerts.at(-1);
+    assert.equal(loadAlert[0], "libraryShare.loadError");
+    loadAlert[2][1].onPress();
+    await resolveLoad();
+    assert.ok(shareButton(render()));
+
+    local = true;
+    assert.equal(render(), null);
+    local = false;
+    user = null;
+    assert.equal(render(), null);
+    user = {id: "other"};
+    assert.equal(render(), null);
+    user = {id: "player"};
+    currentGroup = {...group, id: "local-id"};
+    assert.equal(render(), null);
+    currentGroup = {...group, user_id: "other"};
+    assert.equal(render(), null);
+});
 
 test("Reverting sharing to none disables both Save and the dirty guard after entering a name", async () => {
     const hooks = modalHooks();

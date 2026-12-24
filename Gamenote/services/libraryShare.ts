@@ -33,6 +33,12 @@ export function publicProfileUrl(saved: ShareSettings | null, scope: ShareScope)
     return `https://gamenote.eu/${saved.username}`;
 }
 
+export function publicGroupUrl(saved: ShareSettings | null, groupId: string) {
+    if (!saved || saved.share_scope === "none" || !groupId) return "";
+    const profile = publicProfileUrl(saved, saved.share_scope);
+    return profile ? `${profile}?tab=groups&group=${encodeURIComponent(groupId)}` : "";
+}
+
 export async function loadShareSettings(userId: string, signal?: AbortSignal): Promise<ShareSettings> {
     let request = supabase.from("library_shares").select("username,share_scope").eq("user_id", userId);
     if (signal) request = request.abortSignal(signal);

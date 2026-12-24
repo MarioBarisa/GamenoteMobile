@@ -13,12 +13,13 @@ export function saveError(error: unknown, local = false) {
     return /network|fetch|offline|timeout/i.test(failure?.message ?? "") ? "ui.network" : "editGame.saveError";
 }
 
-export function useMembershipChanges(ids: string[]) {
+export function useMembershipChanges(ids: string[], availableIds?: ReadonlySet<string>) {
     const [changes, setChanges] = useState(new Map<string, boolean>());
     const current = new Set(ids);
     const add: string[] = [];
     const remove: string[] = [];
     for (const [id, selected] of changes) {
+        if (availableIds && !availableIds.has(id)) continue;
         if (selected !== current.has(id)) (selected ? add : remove).push(id);
     }
     function isSelected(id: string) {
@@ -33,7 +34,17 @@ export function useMembershipChanges(ids: string[]) {
             return next;
         });
     }
-    return {add, remove, isSelected, toggle};
+    function setMany(ids: string[], selected: boolean) {
+        setChanges(previous => {
+            const next = new Map(previous);
+            for (const id of new Set(ids)) {
+                if (selected === current.has(id)) next.delete(id);
+                else next.set(id, selected);
+            }
+            return next;
+        });
+    }
+    return {add, remove, isSelected, toggle, setMany};
 }
 
 export function useFormSave(dirty: boolean, busy = false) {

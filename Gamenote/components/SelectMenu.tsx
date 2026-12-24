@@ -1,7 +1,7 @@
 import {Button, HStack, Host, Image, Menu, Text} from "@expo/ui/swift-ui";
-import {contentShape, font, foregroundStyle, shapes} from "@expo/ui/swift-ui/modifiers";
-import {StyleSheet, View} from "react-native";
-import type {ReactElement} from "react";
+import {accessibilityLabel as labelModifier, contentShape, font, foregroundStyle, frame, shapes} from "@expo/ui/swift-ui/modifiers";
+import {StyleSheet, View, type StyleProp, type ViewStyle} from "react-native";
+import {useState, type ReactElement} from "react";
 import {useTheme} from "@/context/theme";
 
 type Option = {label: string; value: string; systemImage?: string};
@@ -11,27 +11,37 @@ type Props = {
     systemImage?: string | null;
     iconColor?: string;
     trigger?: ReactElement;
+    triggerLabel?: ReactElement;
+    triggerStyle?: StyleProp<ViewStyle>;
     options: Option[];
     selected?: string | null;
+    accessibilityLabel?: string;
     onSelect: (value: string) => void;
 };
 
 const TRIGGER_SIZE = 44;
 
 // Nativni iOS menu za odabir vrijednosti
-export default function SelectMenu({label, systemImage, iconColor, trigger, options, selected, onSelect}: Props) {
+export default function SelectMenu({label, systemImage, iconColor, trigger, triggerLabel, triggerStyle, options, selected, accessibilityLabel, onSelect}: Props) {
     const {themeColors: c} = useTheme();
+    const a11y = accessibilityLabel ? [labelModifier(accessibilityLabel)] : [];
+    const [hitSize, setHitSize] = useState({width: TRIGGER_SIZE, height: TRIGGER_SIZE});
 
-    // Vlastita RN ikona: prikaz gore, nevidljivi menu hvata dodir
+    // Vlastita RN ikona: prikaz gore, nevidljivi menu hvata dodir nad cijelim sadržajem
     if (trigger) {
         return (
-            <View style={styles.triggerWrap}>
-                <View pointerEvents="none">{trigger}</View>
+            <View style={[styles.triggerWrap, triggerStyle]} onLayout={event => {
+                const {width, height} = event.nativeEvent.layout;
+                if (width !== hitSize.width || height !== hitSize.height) setHitSize({width, height});
+            }}>
+                <View pointerEvents="none" accessibilityElementsHidden={true} style={styles.triggerIcon}>{trigger}</View>
+                {triggerLabel}
                 {/* Nevidljivi nativni menu hvata dodir */}
                 <Host alignment="center" style={[StyleSheet.absoluteFill, styles.nativeOverlay]}>
                     <Menu
-                        label={<Image systemName="circle" size={TRIGGER_SIZE} color="#000000"/>}
-                        modifiers={[contentShape(shapes.rectangle())]}
+                        label={<Image systemName="circle" size={TRIGGER_SIZE} color="#000000"
+                            modifiers={[frame({width: hitSize.width, height: hitSize.height})]}/>}
+                        modifiers={[...a11y, contentShape(shapes.rectangle())]}
                     >
                         {options.map((option) => (
                             <Button
@@ -66,7 +76,7 @@ export default function SelectMenu({label, systemImage, iconColor, trigger, opti
 
     return (
         <Host alignment="center" matchContents style={{alignSelf: "center"}}>
-            <Menu label={defaultTrigger}>
+            <Menu label={defaultTrigger} modifiers={a11y.length ? a11y : undefined}>
                 {options.map((option) => (
                     <Button
                         key={option.value}
@@ -82,10 +92,17 @@ export default function SelectMenu({label, systemImage, iconColor, trigger, opti
 
 const styles = StyleSheet.create({
     triggerWrap: {
+        minHeight: TRIGGER_SIZE,
+        flexDirection: "row",
+        alignItems: "center",
+        flexShrink: 1,
+    },
+    triggerIcon: {
         width: TRIGGER_SIZE,
-        height: TRIGGER_SIZE,
+        minHeight: TRIGGER_SIZE,
         alignItems: "center",
         justifyContent: "center",
+        flexShrink: 0,
     },
     nativeOverlay: {
         opacity: 0.02, // Alpha mora biti iznad 0.01

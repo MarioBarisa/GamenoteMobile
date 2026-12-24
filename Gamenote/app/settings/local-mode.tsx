@@ -310,7 +310,7 @@ export default function LocalModeSettings() {
         </> : <ActivityIndicator color={c.accent}/>}
     </ScreenViewport>;
 
-    const size = new Intl.NumberFormat(i18n.language, {maximumFractionDigits: 1}).format(storageSize / 1024);
+    const size = new Intl.NumberFormat(i18n.language, {maximumFractionDigits: 1}).format(storageSize / (1024 * 1024));
     return <ScreenScrollView backgroundColor={c.background} contentContainerStyle={[screenContent.form, styles.container]} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled">
         <Section title={t("screens.localMode.profile")}>
             <ProfileFields key={JSON.stringify([resetRevision, document.profile])} profile={document.profile}/>

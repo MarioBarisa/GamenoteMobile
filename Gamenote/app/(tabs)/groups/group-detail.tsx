@@ -1,5 +1,6 @@
 import {SafeAreaView} from "react-native-screens/experimental";
 import SortMenu from "@/components/SortMenu";
+import GroupShareButton from "@/components/GroupShareButton";
 import {normalizeTitle, sortedGames, sortKeys, type SortKey} from "@/utils/library";
 import {useGamePresentation} from "@/context/localMode";
 import {useSettings} from "@/context/settings";
@@ -105,22 +106,24 @@ export default function GroupDetail(){
                     title: group.name,
                     headerBackTitle: tr("common.back"),
                     headerRight: canEditLibrary ? () => (
-                        <Link
-                            href={{
-                                pathname: "/(modals)/modalEditGroups",
-                                params: {group: JSON.stringify(group)},
-                            }}
-                            asChild
-                        >
-                            <Pressable accessibilityLabel={tr("groups.editA11y")} hitSlop={10}>
-                                <SymbolView
-                                    name="square.and.pencil"
-
-                                    style={{width: 32, height: 32, justifyContent: 'center'}}
-                                    tintColor={t.text}
-                                />
-                            </Pressable>
-                        </Link>
+                        <View style={styles.headerActions}>
+                            <GroupShareButton group={group}/>
+                            <Link
+                                href={{
+                                    pathname: "/(modals)/modalEditGroups",
+                                    params: {group: JSON.stringify(group)},
+                                }}
+                                asChild
+                            >
+                                <Pressable accessibilityLabel={tr("groups.editA11y")} hitSlop={10}>
+                                    <SymbolView
+                                        name="square.and.pencil"
+                                        style={{width: 32, height: 32, justifyContent: 'center'}}
+                                        tintColor={t.text}
+                                    />
+                                </Pressable>
+                            </Link>
+                        </View>
                     ) : undefined,
                 }}
             />
@@ -174,46 +177,42 @@ export default function GroupDetail(){
                                 <Text style={{color: t.text, fontSize: 16, marginTop: 14, fontStyle: "italic"}}>{group.user_notes}</Text>
                             )}
                         </View>
-                        {(games.length > 0 || typeof group.rating === "number") && (
-                            <View style={styles.groupRatingRow}>
-                                {typeof group.rating === "number" && (
-                                    <View style={styles.ratingRowStars}>
-                                        {[1, 2, 3, 4, 5].map(star => (
-                                            <SymbolView
-                                                key={star}
-                                                name={star <= group.rating! ? 'star.fill' : 'star'}
-                                                style={{width: 34, height: 34}}
-                                                tintColor={star <= group.rating! ? '#FF9F0A' : t.secondaryText}
-                                            />
-                                        ))}
-                                    </View>
-                                )}
-                                {avgRating !== null && (
-                                    <View style={styles.avgBadge}>
-                                        <SymbolView
-                                            name="star.fill"
-                                            style={{width: 20, height: 20}}
-                                            tintColor="#FF9F0A"
-                                        />
-                                        <Text style={[styles.avgText, {color: t.secondaryText}]}>
-                                            {`Ø ${avgRating.toFixed(1)}`}
-                                        </Text>
-                                    </View>
-                                )}
-                                {games.length > 0 && (
-                                    <View style={styles.avgBadge}>
-                                        <SymbolView
-                                            name="clock.fill"
-                                            style={{width: 20, height: 20}}
-                                            tintColor={t.secondaryText}
-                                        />
-                                        <Text style={[styles.avgText, {color: t.secondaryText}]}>
-                                            {`${totalPlaytime.toLocaleString(i18n.language)} h`}
-                                        </Text>
-                                    </View>
-                                )}
+                        <View style={styles.groupRatingRow}>
+                            <View style={styles.ratingRowStars}>
+                                {[1, 2, 3, 4, 5].map(star => (
+                                    <SymbolView
+                                        key={star}
+                                        name={star <= (group.rating ?? 0) ? 'star.fill' : 'star'}
+                                        style={{width: 34, height: 34}}
+                                        tintColor={star <= (group.rating ?? 0) ? '#FF9F0A' : t.secondaryText}
+                                    />
+                                ))}
                             </View>
-                        )}
+                            {avgRating !== null && (
+                                <View style={styles.avgBadge}>
+                                    <SymbolView
+                                        name="star.fill"
+                                        style={{width: 20, height: 20}}
+                                        tintColor="#FF9F0A"
+                                    />
+                                    <Text style={[styles.avgText, {color: t.secondaryText}]}>
+                                        {`Ø ${avgRating.toFixed(1)}`}
+                                    </Text>
+                                </View>
+                            )}
+                            {games.length > 0 && (
+                                <View style={styles.avgBadge}>
+                                    <SymbolView
+                                        name="clock.fill"
+                                        style={{width: 20, height: 20}}
+                                        tintColor={t.secondaryText}
+                                    />
+                                    <Text style={[styles.avgText, {color: t.secondaryText}]}>
+                                        {`${totalPlaytime.toLocaleString(i18n.language)} h`}
+                                    </Text>
+                                </View>
+                            )}
+                        </View>
                         <Text style={{color: t.secondaryText, fontSize: 13, margin: 16, marginBottom: 8}}>
                             {games.length > 0 ? `${games.length} ${games.length === 1 ? tr("groups.gameCountSingle") : tr("groups.gameCountLabel", {count: games.length})}` : ""}
                         </Text>
@@ -238,6 +237,7 @@ export default function GroupDetail(){
 
 
 const styles = StyleSheet.create({
+    headerActions: {flexDirection: "row", alignItems: "center", gap: 4},
     ratingRow: {
         flexDirection: "column",
         //marginTop: 4,
