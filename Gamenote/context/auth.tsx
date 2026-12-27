@@ -14,7 +14,6 @@ type PasswordResult = {success: boolean; error?: string};
 function useAuthState() {
   const {activeSource, localSettingsLoaded} = useSettings();
   const cloudActive = localSettingsLoaded && activeSource === "cloud";
-  const [authFailed, setAuthFailed] = useState(false);
   const [source, setSource] = useState(activeSource);
   const [knownCloudUserId, setKnownCloudUserId] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot>({phase: "starting", session: null, user: null});
@@ -97,23 +96,56 @@ function useAuthState() {
     clearTimeout(timer.current);
   }, []);
 
+  const restoreSession = useCallback(async () => {
+    const check = revision.current;
+    try {
+      const {data, error} = await supabase.auth.getSession();
+      if (error) throw error;
+      if (check === revision.current) checkSession(data.session);
+    } catch {
+      if (check === revision.current && !current.current.session) {
+        publish({phase: "error", session: null, user: null});
+      }
+    }
+  }, [checkSession, publish]);
+
   useEffect(() => {
     if (!cloudActive) return;
     current.current = {phase: "starting", session: null, user: null};
     let active = true;
+    let foreground = AppState.currentState !== "background";
     const initializing = supabase.auth.initialize();
-    const {data: {subscription}} = supabase.auth.onAuthStateChange((_event, session) => {
+    const {data: {subscription}} = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      // Neuspjela obnova također šalje praznu sesiju.
+      if (event === "INITIAL_SESSION" && !session) {
+        if (current.current.phase === "starting" && !current.current.session) {
+          timer.current = setTimeout(() => void restoreSession(), 0);
+        }
+        return;
+      }
       checkSession(session);
     });
+    const startupFailed = () => {
+      if (active && current.current.phase === "starting" && !current.current.session) {
+        publish({phase: "error", session: null, user: null});
+      }
+    };
+    const syncRefresh = () => {
+      if (!active || !isCloudSourceAvailable()) return;
+      return foreground ? supabase.auth.startAutoRefresh() : supabase.auth.stopAutoRefresh();
+    };
     initializing.then(result => {
-      if (result?.error) throw result.error;
-      if (active && isCloudSourceAvailable()) return supabase.auth.startAutoRefresh();
-    }).catch(() => { if (active && isCloudSourceAvailable()) setAuthFailed(true); });
-    const watchdog = setTimeout(() => {
-      if (current.current.phase === "starting" && !current.current.session) setAuthFailed(true);
-    }, 10000);
+      if (result?.error) startupFailed();
+      return syncRefresh();
+    }).catch(startupFailed);
+    const watchdog = setTimeout(startupFailed, 10000);
     const appState = AppState.addEventListener("change", state => {
-      if (state === "active" && current.current.session) checkSession(current.current.session);
+      if (state !== "active" && state !== "background") return;
+      const wasForeground = foreground;
+      foreground = state === "active";
+      if (foreground !== wasForeground) void syncRefresh()?.catch(startupFailed);
+      if (foreground && current.current.phase !== "guest") void restoreSession();
     });
     return () => {
       active = false;
@@ -123,15 +155,20 @@ function useAuthState() {
       appState.remove();
       subscription.unsubscribe();
     };
-  }, [cancelSessionCheck, checkSession, cloudActive]);
+  }, [cancelSessionCheck, checkSession, cloudActive, publish, restoreSession]);
 
   const refreshSecurity = useCallback(async (reason?: "focus") => {
     if (!isCloudSourceAvailable()) return;
     if (reason === "focus" && current.current.phase === "ready" && Date.now() - verifiedAt.current < 1000) return;
     const expected = current.current.session;
-    if (!expected) return;
-    checkSession(await requireSession(expected));
-  }, [checkSession]);
+    if (!expected) {
+      if (current.current.phase === "error") await restoreSession();
+      return;
+    }
+    const check = revision.current;
+    const session = await requireSession(expected);
+    if (check === revision.current) checkSession(session);
+  }, [checkSession, restoreSession]);
 
   const pendingSession = cloudActive && snapshot.phase === "mfa" ? snapshot.session : null;
   const session = cloudActive && snapshot.phase === "ready" ? snapshot.session : null;
@@ -156,9 +193,11 @@ function useAuthState() {
   };
 
   const cancelSignIn = async () => {
-    if (!isCloudSourceAvailable() || !snapshot.session || snapshot.session !== current.current.session) return;
+    if (!isCloudSourceAvailable() || snapshot.session !== current.current.session) return;
+    if (!snapshot.session && current.current.phase !== "error") return;
     const {error} = await supabase.auth.signOut({scope: "local"});
-    if (error) throw error;
+    // SIGNED_OUT potvrđuje brisanje i bez mreže.
+    if (error && current.current.phase !== "guest") throw error;
   };
 
   const deleteAccount = async () => {
@@ -207,7 +246,6 @@ function useAuthState() {
     setProfileSession(null);
   }, []);
 
-  if (authFailed && cloudActive) throw new Error("authUnavailable");
   return {
     loggedIn: Boolean(session),
     user,

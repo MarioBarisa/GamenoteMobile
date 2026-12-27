@@ -115,10 +115,10 @@ export default function GroupDetail(){
                                 }}
                                 asChild
                             >
-                                <Pressable accessibilityLabel={tr("groups.editA11y")} hitSlop={10}>
+                                <Pressable accessibilityLabel={tr("groups.editA11y")} style={styles.headerButton}>
                                     <SymbolView
                                         name="square.and.pencil"
-                                        style={{width: 32, height: 32, justifyContent: 'center'}}
+                                        size={24}
                                         tintColor={t.text}
                                     />
                                 </Pressable>
@@ -237,6 +237,7 @@ export default function GroupDetail(){
 
 
 const styles = StyleSheet.create({
+    headerButton: {width: 44, height: 44, alignItems: "center", justifyContent: "center"},
     headerActions: {flexDirection: "row", alignItems: "center", gap: 4},
     ratingRow: {
         flexDirection: "column",

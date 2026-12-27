@@ -52,6 +52,8 @@ test("Expo prebuild uključuje jedan manifest u resurse iOS aplikacije", async c
     assert.equal(info.NSPrivacyAccessedAPITypes, undefined);
     assert.equal(info.ITSAppUsesNonExemptEncryption, ios.infoPlist.ITSAppUsesNonExemptEncryption);
     assert.deepEqual(ios.associatedDomains, ["webcredentials:gamenote.eu"]);
+    const entitlements = await read("Gamenote.entitlements");
+    assert.deepEqual(entitlements["com.apple.developer.associated-domains"], ios.associatedDomains);
     for (const language of ["en", "hr"]) {
         const strings = readFileSync(join(project, "ios", "Gamenote", "Supporting", language + ".lproj", "InfoPlist.strings")).toString();
         for (const [key, value] of Object.entries(require("../app.json").expo.locales[language])) {

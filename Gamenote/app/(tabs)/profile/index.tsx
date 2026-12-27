@@ -601,10 +601,11 @@ export default function FavoritesScreen() {
                     </Text>
                     <View style={{padding: 15, gap: 8, marginTop: 10}}>
                         <TextInput
-                            placeholder={tr("profile.email")}  // <Text style={{color: '#dd2316'}}>Gamenote</Text>
+                            placeholder={tr("profile.email")}
                             placeholderTextColor={t.secondaryText}
                             clearButtonMode="unless-editing"
                             style={[styles.systemInput, {color: t.text}]}
+                            value={email}
                             textContentType="username"
                             editable={!signingIn}
                             keyboardType="email-address"
@@ -651,14 +652,15 @@ export default function FavoritesScreen() {
                                     }
                                     setSigningIn(true);
                                     try {
-                                        const result = await signIn(email, password);
-                                        if (!result.success) {
+                                        const result = await signIn(email.trim(), password);
+                                        if (result.success) {
+                                            setPassword("");
+                                        } else {
                                             Alert.alert(tr("profile.login"), tr(result.error || "mfa.unavailable"));
                                         }
                                     } catch {
                                         Alert.alert(tr("profile.login"), tr("mfa.unavailable"));
                                     } finally {
-                                        setPassword("");
                                         setSigningIn(false);
                                     }
                                 }}

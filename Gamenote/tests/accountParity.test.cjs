@@ -102,6 +102,7 @@ function authFixture({session = signedSession(), factors = []} = {}) {
     const mfa = load("services/mfa.ts", {"./supabase": client, "./authSession": authSession});
     return {
         emit, client, mfa, calls, user,
+        emitOfflineStartup: () => notify("INITIAL_SESSION", null),
         setFactors: next => { factors = next; },
     };
 }
@@ -123,7 +124,10 @@ function mountAuth(context, fixture, source = "cloud") {
     const {AuthProvider} = load("context/auth.tsx", {
         react,
         "react/jsx-runtime": {jsx: (_type, props) => props},
-        "react-native": {AppState: {addEventListener: () => ({remove() {}})}},
+        "react-native": {AppState: {currentState: "active", addEventListener: (_, listener) => {
+            fixture.appState = listener;
+            return {remove() {}};
+        }}},
         "@/services/supabase": fixture.client,
         "@/services/authSession": authSession,
         "@/services/mfa": fixture.mfa,
@@ -148,6 +152,110 @@ async function waitForPhase(render, phase) {
     }
     assert.equal(render().phase, phase);
 }
+
+test("An offline startup retries the saved session without bypassing MFA or becoming a guest", async context => {
+    const fixture = authFixture({factors: [totp("web")]});
+    const auth = fixture.client.supabase.auth;
+    auth.getSession = async () => ({data: {session: null}, error: new Error("offline")});
+    const render = mountAuth(context, fixture);
+    fixture.emit("INITIAL_SESSION", null);
+    await waitForPhase(render, "error");
+    assert.equal(render().loggedIn, false);
+    const saved = signedSession();
+    auth.getSession = async () => noError({session: saved});
+    auth.getUser = async () => noError({user: {...saved.user, factors: [totp("web")]}});
+    await render().refreshSecurity();
+    await waitForPhase(render, "mfa");
+    assert.deepEqual(fixture.calls, []);
+});
+
+test("Cancelling offline recovery clears persisted credentials before guest access and restart", async context => {
+    const fixture = authFixture();
+    const auth = fixture.client.supabase.auth;
+    const readStored = auth.getSession;
+    const signOut = auth.signOut;
+    const offline = new Error("offline");
+    auth.getSession = async () => ({data: {session: null}, error: offline});
+    const render = mountAuth(context, fixture);
+    fixture.emitOfflineStartup();
+    await waitForPhase(render, "error");
+    assert.ok((await readStored()).data.session);
+
+    auth.signOut = async () => ({error: new Error("storage")});
+    await assert.rejects(render().cancelSignIn(), /storage/);
+    assert.equal(render().phase, "error");
+
+    auth.signOut = async options => {
+        await signOut(options);
+        return {error: offline};
+    };
+    await render().cancelSignIn();
+    assert.deepEqual(fixture.calls, [["signOut", {scope: "local"}]]);
+    assert.equal(render().phase, "guest");
+    auth.getSession = readStored;
+    const stored = (await auth.getSession()).data.session;
+    assert.equal(stored, null);
+    const restarted = authFixture({session: stored});
+    const next = mountAuth(context, restarted);
+    restarted.emit("INITIAL_SESSION");
+    await waitForPhase(next, "guest");
+});
+
+test("Foreground verification uses the renewed token and ignores a late initial null", async context => {
+    const fixture = authFixture();
+    const auth = fixture.client.supabase.auth;
+    const lifecycle = [];
+    auth.startAutoRefresh = async () => lifecycle.push("start");
+    auth.stopAutoRefresh = async () => lifecycle.push("stop");
+    const render = mountAuth(context, fixture);
+    fixture.emit("INITIAL_SESSION");
+    await waitForPhase(render, "ready");
+    fixture.appState("background");
+    const renewed = signedSession();
+    renewed.access_token += "new";
+    const tokens = [];
+    auth.getSession = async () => noError({session: renewed});
+    auth.getUser = async token => {
+        tokens.push(token);
+        return noError({user: renewed.user});
+    };
+    fixture.appState("active");
+    for (let i = 0; i < 50 && !tokens.length; i++) await tick(10);
+    assert.deepEqual(lifecycle, ["start", "stop", "start"]);
+    assert.deepEqual(tokens, [renewed.access_token]);
+    fixture.emit("INITIAL_SESSION", null);
+    assert.equal(render().session, renewed);
+});
+
+test("An offline foreground refresh keeps the verified account until a real sign-out", async context => {
+    const fixture = authFixture();
+    const render = mountAuth(context, fixture);
+    fixture.emit("INITIAL_SESSION");
+    await waitForPhase(render, "ready");
+    const previous = render().session;
+    fixture.client.supabase.auth.getSession = async () => ({data: {session: null}, error: new Error("offline")});
+    fixture.appState("background");
+    fixture.appState("active");
+    await tick(10);
+    assert.equal(render().session, previous);
+    assert.equal(render().phase, "ready");
+    fixture.emit("SIGNED_OUT", null);
+    assert.equal(render().phase, "guest");
+});
+
+test("A late foreground response cannot undo sign-out", async context => {
+    const fixture = authFixture();
+    const render = mountAuth(context, fixture);
+    fixture.emit("INITIAL_SESSION");
+    await waitForPhase(render, "ready");
+    const pending = Promise.withResolvers();
+    fixture.client.supabase.auth.getSession = () => pending.promise;
+    fixture.appState("active");
+    fixture.emit("SIGNED_OUT", null);
+    pending.resolve(noError({session: signedSession()}));
+    await tick(10);
+    assert.equal(render().phase, "guest");
+});
 
 test("Cold AAL1 session stays private while checking and until TOTP verification", async context => {
     const session = signedSession();
@@ -603,6 +711,16 @@ test("The cloud auth error screen offers retry and cancel, and can open the loca
     await local.props.onPress();
     assert.equal(switches, 1);
     assert.equal(signOuts, 1);
+});
+
+test("Login pairs the AutoFill account with a secure current password", () => {
+    const source = readFileSync(join(__dirname, "../app/(tabs)/profile/index.tsx"), "utf8");
+    const email = source.match(/<TextInput\s[^>]*textContentType="username"[^>]*\/>/)?.[0];
+    const password = source.match(/<PasswordInput\s[^>]*textContentType="password"[^>]*\/>/)?.[0];
+    assert.match(email, /value=\{email\}/);
+    assert.match(email, /onChangeText=\{setEmail\}/);
+    assert.match(password, /value=\{password\}/);
+    assert.match(password, /onChangeText=\{setPassword\}/);
 });
 
 test("A password starts masked and its visibility can be toggled", () => {
@@ -1286,7 +1404,7 @@ test("Registracija prijavljuje gosta izravno kroz Supabase sesiju", async contex
     const fixture = authFixture();
     const render = mountAuth(context, fixture);
     fixture.emit("INITIAL_SESSION", null);
-    assert.equal(render().phase, "guest");
+    await waitForPhase(render, "guest");
     const session = signedSession();
     fixture.client.supabase.auth.signUp = async params => {
         assert.deepEqual(params, {email: session.user.email, password: "Password1", options: {data: {name: "Player"}}});

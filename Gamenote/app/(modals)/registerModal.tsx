@@ -157,6 +157,7 @@ export default function RegisterModal() {
                                 borderWidth: errors.username ? 1 : 0,
                             },
                         ]}
+                        textContentType="nickname"
                         value={form.username}
                         onChangeText={v => updateField('username', v)}
                         placeholder={tr('register.usernamePlaceholder')}
@@ -187,7 +188,6 @@ export default function RegisterModal() {
                         placeholder={tr('register.emailPlaceholder')}
                         placeholderTextColor={t.secondaryText}
                         textContentType="username"
-                        autoComplete="username"
                         keyboardType="email-address"
                         autoCapitalize="none"
                         autoCorrect={false}
@@ -218,7 +218,7 @@ export default function RegisterModal() {
                         placeholder={tr('register.passwordPlaceholder')}
                         placeholderTextColor={t.secondaryText}
                         textContentType="newPassword"
-                        autoComplete="new-password"
+                        passwordRules="minlength: 8; required: digit;"
                     />
                     {errors.password && (
                         <Text style={[styles.errorText, {color: '#ff3b30'}]}>
@@ -248,7 +248,7 @@ export default function RegisterModal() {
                         placeholder={tr('register.confirmPlaceholder')}
                         placeholderTextColor={t.secondaryText}
                         textContentType="newPassword"
-                        autoComplete="new-password"
+                        passwordRules="minlength: 8; required: digit;"
                     />
                     {errors.confirmPassword && (
                         <Text style={[styles.errorText, {color: '#ff3b30'}]}>

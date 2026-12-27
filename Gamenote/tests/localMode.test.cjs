@@ -1214,7 +1214,12 @@ test("Sample groups and game details allow navigation without edit actions", con
     assert.equal(JSON.parse(routes[0].params.game).id, "143613");
     canEditLibrary = true;
     assert.equal(typeof action(Groups()), "function");
-    assert.ok(findElement(action(renderGroup())(), node => node.type === "share"));
+    const actions = action(renderGroup())();
+    assert.ok(findElement(actions, node => node.type === "share"));
+    const edit = findElement(actions, node => node.props?.accessibilityLabel === "groups.editA11y");
+    assert.equal(edit.props.style.width, 44);
+    assert.equal(edit.props.style.height, 44);
+    assert.equal(edit.props.children.props.size, 24);
     assert.equal(typeof empty(renderGroup()).props.onPress, "function");
     assert.equal(action(hooks.render(Details)), undefined);
     games[0].db_id = "saved";
@@ -3101,6 +3106,9 @@ test("Group share enforces cloud ownership, scope, retry and native cancellation
     assert.equal(render().type, "spinner");
     await resolveLoad();
     const button = shareButton(render());
+    assert.equal(button.props.style.width, 44);
+    assert.equal(button.props.style.height, 44);
+    assert.equal(button.props.children.props.size, 24);
     button.props.onPress();
     button.props.onPress();
     await flush();
@@ -3536,6 +3544,12 @@ test("Registracija zaključava dvostruki dodir i dopušta ponavljanje nakon prek
         }})},
     });
     const field = key => findElement(hooks.render(Register), item => item.props?.placeholder === "register." + key);
+    assert.equal(field("usernamePlaceholder").props.textContentType, "nickname");
+    assert.equal(field("emailPlaceholder").props.textContentType, "username");
+    for (const key of ["passwordPlaceholder", "confirmPlaceholder"]) {
+        assert.equal(field(key).props.textContentType, "newPassword");
+        assert.equal(field(key).props.passwordRules, "minlength: 8; required: digit;");
+    }
     for (const [key, value] of [["usernamePlaceholder", "Player"], ["emailPlaceholder", "a@example.test"],
         ["passwordPlaceholder", "Password1"], ["confirmPlaceholder", "Password1"]]) field(key).props.onChangeText(value);
     const button = key => findElement(hooks.render(Register), item => item.props?.accessibilityLabel === "register." + key);
