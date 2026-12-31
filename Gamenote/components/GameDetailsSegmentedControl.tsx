@@ -4,14 +4,15 @@ import {StyleSheet} from "react-native";
 import {useTranslation} from "react-i18next";
 import {useTheme} from "@/context/theme";
 
-export type GameDetailsSection = "details" | "additional";
+export type GameDetailsSection = "details" | "additional" | "similar";
 
 type Props = {
+    showSimilar: boolean;
     value: GameDetailsSection;
     onChange: (value: GameDetailsSection) => void;
 };
 
-export default function GameDetailsSegmentedControl({value, onChange}: Props) {
+export default function GameDetailsSegmentedControl({value, onChange, showSimilar}: Props) {
     const {t} = useTranslation();
     const {theme} = useTheme();
     const labelModifiers = [font({size: 15, weight: "semibold"}), minimumScaleFactor(0.75), lineLimit(1)];
@@ -19,7 +20,8 @@ export default function GameDetailsSegmentedControl({value, onChange}: Props) {
         <Host alignment="center" colorScheme={theme} style={styles.host}>
             <Picker label={t("gameDetails.detailsSection")} modifiers={[pickerStyle("segmented")]} selection={value} onSelectionChange={onChange}>
                 <SwiftText modifiers={[tag("details"), ...labelModifiers]}>{t("gameDetails.detailsSection")}</SwiftText>
-                <SwiftText modifiers={[tag("additional"), ...labelModifiers]}>{t("gameDetails.additionalInfoSection")}</SwiftText>
+                <SwiftText modifiers={[tag("additional"), ...labelModifiers]}>{t(showSimilar ? "gameDetails.additionalShort" : "gameDetails.additionalInfoSection")}</SwiftText>
+                {showSimilar && <SwiftText modifiers={[tag("similar"), ...labelModifiers]}>{t("catalog.similar")}</SwiftText>}
             </Picker>
         </Host>
     );

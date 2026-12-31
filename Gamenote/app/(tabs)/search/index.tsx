@@ -1,3 +1,4 @@
+import {catalogGrid} from "@/utils/catalog";
 import {catalogIndex, normalizeTitle, recentQueries} from "@/utils/library";
 import {useLibraryPreference} from "@/hooks/useLibraryPreference";
 import type {SearchBarCommands} from "react-native-screens";
@@ -160,16 +161,15 @@ export default function SearchIndex() {
 
   const [listWidth, setListWidth] = useState(390);
   const contentWidth = Math.max(0, Math.min(800, listWidth) - 32);
-  const columns = Math.max(1, Math.min(4, Math.floor((contentWidth + 12) / 152)));
-  const cardWidth = (contentWidth - (columns - 1) * 12) / columns;
+  const {columns, cardWidth, gap} = catalogGrid(contentWidth);
   const {themeColors: t} = useTheme();
   const {compactCards} = useSettings();
   const libraryIds = useMemo(() => showMyGamesOnly ? null : catalogIndex(games, local), [games, local, showMyGamesOnly]);
   const renderCatalogCard = useCallback(({item}: {item: CatalogResult}) => (
-    <View style={{width: cardWidth, marginBottom: 12}}>
+    <View style={{width: cardWidth, marginBottom: gap}}>
       <CatalogGameCard item={item} owned={libraryIds?.has(String(item.id)) ?? false} local={local} onOpen={remember}/>
     </View>
-  ), [cardWidth, libraryIds, local, remember]);
+  ), [cardWidth, gap, libraryIds, local, remember]);
 
   return (
     <>
@@ -240,7 +240,7 @@ export default function SearchIndex() {
           key={"catalog-" + columns}
           onLayout={event => setListWidth(event.nativeEvent.layout.width)}
           numColumns={columns}
-          columnWrapperStyle={columns > 1 ? {gap: 12} : undefined}
+          columnWrapperStyle={columns > 1 ? {gap} : undefined}
           initialNumToRender={4}
           windowSize={5}
           data={missingCredentials ? [] : visibleRawgResults}

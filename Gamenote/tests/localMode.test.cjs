@@ -13,6 +13,7 @@ function load(path, imports) {
     const {outputText} = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX}});
     const module = {exports: {}};
     new Function("require", "module", "exports", outputText)(name => {
+        if (name === "@/components/SimilarGames") return {__esModule: true, default: "similar-games"};
         if (name === "@/components/AdditionalGameInfo") return {__esModule: true, default: "additional-info"};
         if (name === "@/components/GameMetadata" || name === "@/components/CatalogAdd") return {};
         if (name === "@/components/GameSeries") return load("components/GameSeries.tsx", imports);
@@ -1134,7 +1135,7 @@ test("Sample groups and game details allow navigation without edit actions", con
         },
         "expo-image": {}, "expo-symbols": {},
         "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
-        "@/context/localMode": {useGamePresentation: () => ({
+        "@/context/localMode": {useLocalMode: () => ({}), useGamePresentation: () => ({
             canEditLibrary, isLocal: false, imageUrl: value => value, platformStyle: label => ({label}),
         })},
         "@/hooks/useCopy": {useCopy: () => ({})},
@@ -1215,6 +1216,7 @@ test("Sample groups and game details allow navigation without edit actions", con
     assert.equal(findElement(sample, node => node.type === "additional-info").props.active, false);
     const segmented = findElement(sample, node => node.type === "segmented");
     assert.equal(segmented.props.value, "details");
+    assert.equal(segmented.props.showSimilar, false);
     assert.equal(button(sample, "gameDetails.detailsSection"), undefined);
     const series = findElement(sample, node => node.props?.series);
     const timeline = series.type({...series.props, id: Number(series.props.id)});
@@ -1389,6 +1391,11 @@ test("A referenced IGDB game can only be added after its details load successful
     assert.equal(button(render(), "addGame.title"), undefined);
     canEditLibrary = true;
     const loaded = render();
+    const similar = findElement(loaded, node => node.type === "similar-games");
+    assert.equal(similar.props.id, "igdb-72");
+    assert.equal(similar.props.active, false);
+    findElement(loaded, node => node.type === "segmented").props.onChange("similar");
+    assert.equal(findElement(render(), node => node.type === "similar-games").props.active, true);
     const heading = findElement(loaded, node => node.props?.accessibilityRole === "header");
     assert.equal(heading.props.children, title);
     assert.equal(heading.props.numberOfLines, undefined);

@@ -3,11 +3,10 @@ import {ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View, us
 import {useIsFocused, useRouter} from "expo-router";
 import {useTranslation} from "react-i18next";
 import {useTheme} from "@/context/theme";
-import {useLocalMode} from "@/context/localMode";
 import type {Game} from "@/common/Game";
 import {getGameProfile} from "@/services/gamesApi";
 import {getIgdbProfile, hasIgdbCredentials, IgdbCredentialsMissing} from "@/services/igdbApi";
-import {formatHours, matchesSavedGame, savedCatalogId, type AdditionalInfo} from "@/utils/catalog";
+import {formatHours, matchesSavedGame, type AdditionalInfo} from "@/utils/catalog";
 import {CatalogIcon} from "@/components/GameMetadata";
 
 const durations = [
@@ -21,19 +20,14 @@ const fields = [
 type Props = {active: boolean; local: boolean; saved?: Game; id?: string; initial?: AdditionalInfo};
 type Result = {info?: AdditionalInfo; error?: string; setup?: boolean; retrying?: boolean};
 
-export default function AdditionalGameInfo({active, local, saved, id, initial}: Props) {
+export default function AdditionalGameInfo({active, local, saved, id: gameId, initial}: Props) {
     const focused = useIsFocused();
     const router = useRouter();
-    const {document} = useLocalMode();
     const {themeColors: c, theme} = useTheme();
     const {t, i18n} = useTranslation();
     const [result, setResult] = useState<Result>({info: initial});
     const {fontScale, width} = useWindowDimensions();
     const space = (width - 50) / fontScale;
-    const mirrored = active && local && saved?.db_id && !String(saved.game_id).startsWith("igdb-") &&
-        Object.values(document?.mirrors ?? {}).some(mirror => Object.values(mirror.games).some(row => row.id === saved.db_id));
-    const gameId = saved ? savedCatalogId(saved, local, !!mirrored) : id;
-
     const settled = !result.retrying && !result.setup && !!(result.info || result.error);
     const previous = result.info;
     useEffect(() => {
