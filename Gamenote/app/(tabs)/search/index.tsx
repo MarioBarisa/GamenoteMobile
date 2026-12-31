@@ -19,6 +19,7 @@ import {useUserGames} from "@/hooks/useUserGames";
 import {useAuth} from "@/context/auth";
 import { SymbolView } from "expo-symbols";
 import {useTranslation} from "react-i18next";
+import {CatalogUnavailable} from "@/services/catalogRequests";
 import {searchGames} from "@/services/gamesApi";
 
 // noinspection JSUnusedGlobalSymbols
@@ -26,7 +27,8 @@ export default function SearchIndex() {
   const focused = useIsFocused();
   const [search, setSearch] = useState("");
   const [userGamenotesOnly, setUserGamenotesOnly] = useState(true);
-  const [catalog, setCatalog] = useState<{key: string; results: any[]; failed: false | string} | null>(null);
+  const [catalog, setCatalog] = useState<{key: string; results: CatalogResult[]; failed: false | string; retryAfter?: number} | null>(null);
+  const [previous, setPrevious] = useState<{query: string; results: CatalogResult[]} | null>(null);
   const {games, deleteGame, refresh, isLoading, error} = useUserGames();
 
   const {loggedIn} = useAuth();
@@ -50,6 +52,7 @@ export default function SearchIndex() {
   const submitted = useRef("");
   const [scope, setScope] = useState(history.scope);
   if (scope !== history.scope) {
+    setPrevious(null);
     setScope(history.scope);
     setCatalog(null);
     setSearch("");
@@ -94,7 +97,17 @@ export default function SearchIndex() {
   const remember = useCallback(() => {
     if (visibleCatalog?.results.length) saveHistory(JSON.stringify(recentQueries(historyItems, search)));
   }, [visibleCatalog, saveHistory, historyItems, search]);
-  const visibleRawgResults = visibleCatalog?.results ?? [];
+  const retained = visibleCatalog?.failed ? previous : null;
+  const visibleRawgResults = retained?.results ?? visibleCatalog?.results ?? [];
+  if (!catalogKey && previous) setPrevious(null);
+
+  useEffect(() => {
+    if (!catalog?.retryAfter) return;
+    const timer = setTimeout(() => {
+      setCatalog(current => current === catalog ? {...catalog, retryAfter: undefined} : current);
+    }, Math.min(catalog.retryAfter * 1000, 2147483647));
+    return () => clearTimeout(timer);
+  }, [catalog]);
   const visibleIsSearching = catalogKey !== null && visibleCatalog === null;
 
   useEffect(() => {
@@ -108,12 +121,17 @@ export default function SearchIndex() {
     const timer = setTimeout(async () => {
       try {
         const data = local ? await searchIgdbGames(search, controller.signal) : await searchGames(search, 1, controller.signal);
-        if (!controller.signal.aborted) setCatalog({key: catalogKey, results: data.results ?? [], failed: false});
+        if (!controller.signal.aborted) {
+          const results = data.results ?? [];
+          setPrevious(results.length ? {query: search, results} : null);
+          setCatalog({key: catalogKey, results, failed: false});
+        }
       } catch (failure) {
         const message = failure instanceof Error ? failure.message : "";
         const failed = failure instanceof IgdbCredentialsMissing || /igdbCredentials|igdbToken/.test(message) ? "ui.credentials" :
           /network|fetch|timeout/i.test(message) ? "ui.network" : "ui.service";
-        if (!controller.signal.aborted) setCatalog({key: catalogKey, results: [], failed});
+        const retryAfter = failure instanceof CatalogUnavailable ? failure.retryAfter : undefined;
+        if (!controller.signal.aborted) setCatalog({key: catalogKey, results: [], failed, retryAfter});
       } finally {
         clearTimeout(timeout);
       }
@@ -273,14 +291,16 @@ export default function SearchIndex() {
                 </Text>
               )}
 
-              {!visibleIsSearching && !!search.trim() && visibleRawgResults.length === 0 && (
+              {!visibleIsSearching && !!search.trim() && (visibleRawgResults.length === 0 || !!visibleCatalog?.failed) && (
                 <Text style={{color: t.secondaryText, textAlign: 'center', padding: 16}}>
                   {tr(visibleCatalog?.failed || 'search.rawgNoResults')}
                 </Text>
               )}
 
-              {!!visibleCatalog?.failed && <Pressable accessibilityRole="button" style={{padding: 14, alignItems: "center"}}
+              {!!visibleCatalog?.failed && <Pressable accessibilityRole="button" disabled={!!visibleCatalog.retryAfter}
+                style={{opacity: visibleCatalog.retryAfter ? 0.5 : 1, padding: 14, alignItems: "center"}}
                 onPress={() => setCatalog(null)}><Text style={{color: t.accent}}>{tr("ui.retry")}</Text></Pressable>}
+              {retained && <Text style={{color: t.secondaryText}}>{tr("catalog.previous", {query: retained.query})}</Text>}
               {visibleRawgResults.length > 0 && (
                 <Pressable
                   accessibilityRole="link"

@@ -1,4 +1,25 @@
 {
+  "catalog": {
+    "duration": "How Long to Beat",
+    "story": "Main story",
+    "extras": "Main + extras",
+    "complete": "Completionist",
+    "hours": "{{hours}} h",
+    "modes": "Game modes",
+    "perspectives": "Player perspectives",
+    "themes": "Themes",
+    "type": "Game type",
+    "developers": "Developer",
+    "engines": "Engine",
+    "noEngine": "No information available",
+    "website": "Official website",
+    "loading": "Loading…",
+    "empty": "No additional information is available for this game.",
+    "partial": "Some information is temporarily unavailable.",
+    "credentials": "Enter your IGDB credentials to view additional information in local mode.",
+    "setup": "Set up IGDB credentials",
+    "previous": "Previous results for “{{query}}”"
+  },
   "ui": {
     "discard": "Discard changes",
     "confirm": "Discard changes?",
@@ -590,8 +611,9 @@
     "now": "Now",
     "notesLabel": "Your notes:",
     "detailsSection": "Game details",
+    "additionalInfoSection": "Additional info",
     "genre": "Genre",
-    "developer": "Developer",
+    "publisher": "Publisher",
     "releaseYear": "Release year",
     "metacritic": "Metacritic Score:",
     "igdbScore": "IGDB Score:",
@@ -645,7 +667,6 @@
     "accentDefault": "Default",
     "accentCustom": "Custom color",
     "more": "More appearance options",
-    "collapseDetails": "Collapse game details on open",
     "genreText": "Show genres as text"
   },
   "accountErrors": {

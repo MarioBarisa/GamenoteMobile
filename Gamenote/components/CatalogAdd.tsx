@@ -3,21 +3,20 @@ import {ActivityIndicator, Pressable, Text, View} from "react-native";
 import {useTranslation} from "react-i18next";
 import {useGamePresentation} from "@/context/localMode";
 import {useTheme} from "@/context/theme";
-import {getGameDetails, getGameScreenshots, getGameSeries} from "@/services/gamesApi";
+import {getGameOverview, getGameSeries} from "@/services/gamesApi";
 import {getIgdbGame, getIgdbSeries} from "@/services/igdbApi";
 import {catalogGame, catalogId, catalogItem, screenshots, seriesItems} from "@/utils/catalog";
 
 export async function fetchCatalogGame(id: string, local: boolean, signal: AbortSignal) {
     if (!catalogId(id, local)) throw new Error("catalogRestricted");
-    const [details, shots, series] = await Promise.all([
-        local ? getIgdbGame(id, signal) : getGameDetails(id, signal, true),
-        local ? [] : getGameScreenshots(id, signal),
+    const [overview, series] = await Promise.all([
+        local ? getIgdbGame(id, signal).then(game => ({game, shots: game?.short_screenshots})) : getGameOverview(id, signal),
         local ? getIgdbSeries(id, signal).catch(() => []) : getGameSeries(id, signal).then(data => data.results),
     ]);
     signal.throwIfAborted();
-    const item = catalogItem(details, local);
+    const item = catalogItem(overview.game, local);
     if (!item || String(item.id) !== id) throw new Error("catalogRestricted");
-    const urls = screenshots(local ? item.short_screenshots : shots).map(shot => shot.image);
+    const urls = screenshots(overview.shots).map(shot => shot.image);
     return catalogGame(item, item, urls, seriesItems(series));
 }
 
@@ -40,7 +39,7 @@ export default function CatalogAdd({id, render}: {id: string; render: (value: st
         fetchCatalogGame(id, isLocal, controller.signal).then(result => {
             if (!controller.signal.aborted) setGame(JSON.stringify(result));
         }).catch(reason => {
-            if (!controller.signal.aborted) setError(reason?.message === "catalogRestricted" ? "gameDetails.notFound" : "ui.service");
+            if (!controller.signal.aborted) setError(/catalogRestricted|catalogNotFound/.test(reason?.message) ? "gameDetails.notFound" : "ui.service");
         }).finally(() => clearTimeout(timer));
         return () => {
             clearTimeout(timer);

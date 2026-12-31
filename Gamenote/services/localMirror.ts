@@ -1,3 +1,4 @@
+import {catalogId, gameplayImages} from "@/utils/catalog";
 import {uuid} from "expo";
 import type {Game} from "@/common/Game";
 import type {GameGroup, Group} from "@/common/groups";
@@ -76,7 +77,7 @@ async function readCloudLibrary(userId: string, manual: boolean, previous?: Loca
 
 function reconcile<T extends object>(
     records: T[], idOf: (record: T) => string, entries: Record<string, MirrorEntry>,
-    remote: {id: string; record: Omit<T, "id" | "db_id">; version?: string; migrateFrom?: string}[], create: (id: string, record: Omit<T, "id" | "db_id">) => T,
+    remote: {id: string; record: Omit<T, "id" | "db_id">; version?: string; migrateFrom?: string}[], create: (id: string, record: Omit<T, "id" | "db_id">, previous?: T) => T,
     backfill?: (saved: T, remote: Omit<T, "id" | "db_id">) => T,
 ) {
     let changed = false;
@@ -109,7 +110,7 @@ function reconcile<T extends object>(
         changed = true;
         const id = entry?.id ?? localUuid();
         entries[item.id] = {id, version};
-        byId.set(id, create(id, item.record));
+        byId.set(id, create(id, item.record, byId.get(id)));
     }
     return changed ? [...byId.values()] : records;
 }
@@ -187,7 +188,15 @@ export async function syncLocalMirror(userId: string, isCurrent: () => boolean, 
             mirror.lastSync = {at, manual};
         }
         const nextGames = reconcile(document.games, game => game.db_id, mirror.games, games,
-            (db_id, fields) => ({...fields, db_id}), backfillMetadata);
+            (db_id, fields, saved) => {
+                const record = {...fields, db_id};
+                if (saved && catalogId(record.game_id) && String(record.game_id) === String(saved.game_id) &&
+                    record.screenshot_urls?.length === 1 && !gameplayImages(record).length) {
+                    const hero = record.screenshot_urls[0];
+                    record.screenshot_urls = [hero, ...gameplayImages(saved).filter(url => url !== hero)];
+                }
+                return record;
+            }, backfillMetadata);
         const groups = reconcile(document.groups, group => group.id, mirror.groups,
             library.groups.map(({id, name, type, rating, created_at, user_notes}) => ({
                 id, record: {name, type, rating, created_at, user_notes},

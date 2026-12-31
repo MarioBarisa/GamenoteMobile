@@ -1,3 +1,5 @@
+import {platformName} from "@/utils/catalog";
+
 export const PROGRESS_MODES = [
   { key: 'completion_standard',     label: 'Completion %',       kind: 'percent', requiresTotal: true,  defaultUnit: '%',        badgeSource: 'standard' },
   { key: 'completion_nintendo',     label: 'Nintendo %',         kind: 'percent', requiresTotal: true,  defaultUnit: '%',        badgeSource: 'nintendo' },
@@ -98,9 +100,19 @@ export function platformFields(platform: string) {
   return trackerFields(platform, Object.hasOwn(PLATFORM_PROGRESS_MODE, platform) ? PLATFORM_PROGRESS_MODE[platform] : undefined);
 }
 
-export function platformOptions(available: readonly string[], supported: string[] = []) {
-  const names = new Set(supported);
-  const preferred = available.filter(name => names.has(name));
-  return {options: [...preferred, ...available.filter(name => !names.has(name))],
-    initial: preferred.length === 1 ? preferred[0] : undefined};
+export function platformOptions(available: readonly string[], supported?: string[]) {
+  if (!supported || !available.length) return {options: [...available], initial: undefined};
+  const names = new Set(supported.map(name => platformName(name).toLowerCase()).filter(Boolean));
+  const options = [...new Set(available)].filter(name => name.toLowerCase() !== "other" &&
+    (!names.size || names.has(platformName(name).toLowerCase())));
+  const initial = names.size && options.length === 1 ? options[0] : undefined;
+  return {options: [...options, "Other"], initial};
+}
+
+export function trackerTotal(mode?: ProgressModeKey, achievements?: number) {
+  if (!mode) return achievements;
+  if (!isProgressModeKey(mode)) return;
+  const unit = PROGRESS_MODE_MAP[mode].defaultUnit;
+  if (unit === "%") return 100;
+  if (unit === "achv" || unit === "trophies") return achievements;
 }

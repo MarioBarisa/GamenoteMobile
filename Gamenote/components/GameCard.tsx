@@ -32,11 +32,11 @@ export default memo(function GameCard({game, tab, width, compact, visibility, on
     const poster = useLocalPoster(isLocal ? game : null) || imageUrl(game.image_url) || imageUrl(game.background_image);
     const platform = platformStyle(game.platform);
     const status = game.status && STATUS_CONFIG[game.status];
-    const rating = game.rating;
+    const rating = game.rating ?? 0;
     const value = game.progress_value;
     const total = game.progress_total;
     const percent = achievementPercent(value, total);
-    const variant = useTCGFoil(rating, percent);
+    const variant = useTCGFoil(game.rating, percent);
     const gameKey = game.db_id ?? game.game_id;
     const hasProgress = typeof value === "number" && value > 0 && typeof total === "number" && total > 0;
     const fill = trackers?.find(item => item.key === game.progress_mode)?.color ?? progressColor(value, total);
@@ -73,12 +73,12 @@ export default memo(function GameCard({game, tab, width, compact, visibility, on
                                 {status.label}
                             </Text>
                         </View>}
-                        {typeof rating === "number" && <View style={styles.stars}>
+                        <View style={styles.stars}>
                             {stars.map(star => (
                                 <SymbolView key={star} name={star <= rating ? "star.fill" : "star"} size={starSize}
                                             tintColor={star <= rating ? "#FF9F0A" : c.secondaryText}/>
                             ))}
-                        </View>}
+                        </View>
                     </View>
                     <View style={{height: compact ? 24 : 30, justifyContent: "center"}}>
                         {platform && <View style={[styles.badge, {backgroundColor: theme === "dark" ? "#2C2C2E" : "#F2F2F7"}]}>

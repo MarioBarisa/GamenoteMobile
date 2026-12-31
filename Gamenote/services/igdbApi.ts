@@ -1,4 +1,5 @@
-import {allowedContent} from "@/utils/catalog";
+import {catalogBackoff, catalogRequests} from "@/services/catalogRequests";
+import {allowedContent, additionalInfo, catalogId, type AdditionalInfo} from "@/utils/catalog";
 import * as SecureStore from "expo-secure-store";
 
 const CREDENTIALS_KEY = "gamenote.igdb.credentials";
@@ -6,7 +7,7 @@ const keychain = {keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE
 const GAMES_FIELDS = [
     "id", "name", "themes.name", "summary", "cover.image_id", "first_release_date", "aggregated_rating", "rating",
     "genres.name", "involved_companies.publisher", "involved_companies.company.name", "platforms.name",
-    "websites.category", "websites.url", "age_ratings.organization.name", "age_ratings.rating_category.rating",
+    "websites.type.type", "websites.url", "age_ratings.organization.name", "age_ratings.rating_category.rating",
     "screenshots.id", "screenshots.image_id", "artworks.image_id",
 ].join(",");
 const SERIES_FIELDS = ["id", "name", "cover.image_id", "first_release_date", "themes.name", "age_ratings.organization.name", "age_ratings.rating_category.rating"];
@@ -26,8 +27,8 @@ type IgdbGame = {
     rating?: number;
     genres?: Named[];
     involved_companies?: {publisher: boolean; company?: Named}[];
-    platforms?: Named[];
-    websites?: {category: number; url: string}[];
+    platforms?: (Named & {id?: number})[];
+    websites?: {type?: {type: string}; category?: number; url: string}[];
     age_ratings?: {organization?: {name: string}; rating_category?: {rating: string}}[];
     screenshots?: Artwork[];
     artworks?: Artwork[];
@@ -41,6 +42,12 @@ let tokenRequest: TokenRequest | undefined;
 let requestStart = Promise.resolve();
 let nextRequestAt = 0;
 let revision = 0;
+const backoff = catalogBackoff();
+const searches = catalogRequests<{results: ReturnType<typeof toResult>[]}>();
+const games = catalogRequests<ReturnType<typeof toResult> | null>();
+const seriesRequests = catalogRequests<Awaited<ReturnType<typeof readSeries>>>();
+const profiles = catalogRequests<AdditionalInfo>(120000);
+let recent: {expires: number; items: ReturnType<typeof toResult>[]} | undefined;
 let change = Promise.resolve();
 
 function changeCredentials(action: () => Promise<void>) {
@@ -52,6 +59,7 @@ const requests = new Set<AbortController>();
 
 function cancelRequests() {
     revision++;
+    recent = undefined;
     tokenRequest = undefined;
     for (const controller of requests) controller.abort();
 }
@@ -154,30 +162,38 @@ async function waitForRequestSlot() {
     await scheduled;
 }
 
-async function postGames(body: string, signal?: AbortSignal, retry = true): Promise<IgdbGame[]> {
+async function post(endpoint: "games" | "multiquery", body: string, signal?: AbortSignal, retry = true): Promise<any[]> {
     if (signal?.aborted) throw new Error("igdbCancelled");
     const start = revision;
     const credentials = await getCredentials();
     if (start !== revision) throw new Error("igdbCancelled");
     if (!credentials) throw new IgdbCredentialsMissing();
+    backoff();
     const token = await getToken(credentials);
     await waitForRequestSlot();
     if (signal?.aborted) throw new Error("igdbCancelled");
     if (start !== revision) throw new Error("igdbCancelled");
-    const {response, data} = await request("https://api.igdb.com/v4/games", {
+    backoff();
+    const {response, data} = await request("https://api.igdb.com/v4/" + endpoint, {
         method: "POST",
         headers: {"Client-ID": credentials.clientId, Authorization: `Bearer ${token.value}`, "Content-Type": "text/plain", Accept: "application/json"},
         body,
         signal,
     });
     if (start !== revision) throw new Error("igdbCancelled");
+    backoff(response);
     if (response.status === 401 && retry) {
         if ((await tokenRequest?.promise)?.value === token.value) tokenRequest = undefined;
-        return postGames(body, signal, false);
+        return post(endpoint, body, signal, false);
     }
     if (response.status === 401 || response.status === 403) throw new Error("igdbCredentials");
     if (!response.ok) throw new Error("igdbSearch");
     if (!Array.isArray(data)) throw new Error("igdbSearch");
+    return data;
+}
+
+async function postGames(body: string, signal?: AbortSignal) {
+    const data = await post("games", body, signal);
     const games: IgdbGame[] = [];
     for (const game of data) {
         if (!allowedContent(game) || !Number.isSafeInteger(game.id) || game.id < 1) continue;
@@ -201,6 +217,8 @@ function releaseDate(seconds?: number) {
 }
 
 function toResult(game: IgdbGame) {
+    const artwork = game.artworks?.find(item => image(item?.image_id, "screenshot_big")) ??
+        game.screenshots?.find(item => image(item?.image_id, "screenshot_big"));
     const score = game.aggregated_rating ?? game.rating;
     const esrb = game.age_ratings?.find(rating => String(rating?.organization?.name).toUpperCase() === "ESRB")
         ?.rating_category?.rating;
@@ -208,15 +226,15 @@ function toResult(game: IgdbGame) {
         id: `igdb-${game.id}`,
         name: game.name,
         background_image: image(game.cover?.image_id, "cover_big"),
-        background_image_additional: image((game.artworks?.[0] ?? game.screenshots?.[0])?.image_id, "screenshot_big"),
+        background_image_additional: image(artwork?.image_id, "screenshot_big"),
         released: releaseDate(game.first_release_date),
         igdb_rating: score == null ? null : Math.round(score),
         description_raw: typeof game.summary === "string" ? game.summary.trim() : "",
-        website: (game.websites?.find(website => website?.category === 1) ?? game.websites?.[0])?.url ?? "",
+        website: (game.websites?.find(website => website?.category === 1 || website?.type?.type === "Official") ?? game.websites?.[0])?.url ?? "",
         esrb_rating: typeof esrb === "string" ? {name: esrb} : null,
         genres: game.genres?.filter(genre => typeof genre?.name === "string") ?? [],
         publishers: game.involved_companies?.flatMap(entry => entry?.publisher && typeof entry.company?.name === "string" ? [entry.company] : []) ?? [],
-        platforms: game.platforms?.filter(platform => typeof platform?.name === "string").map(({name}) => ({platform: {name: PLATFORMS[name] ?? name}})) ?? [],
+        platforms: game.platforms?.filter(platform => typeof platform?.name === "string").map(({id, name}) => ({platform: {id, name: PLATFORMS[name] ?? name}})) ?? [],
         short_screenshots: (game.screenshots ?? []).slice(0, 12).flatMap(shot => {
             const uri = image(shot?.image_id, "screenshot_big");
             return uri ? [{id: shot.id, image: uri}] : [];
@@ -227,22 +245,37 @@ function toResult(game: IgdbGame) {
 export async function searchIgdbGames(query: string, signal?: AbortSignal) {
     const text = query.trim().slice(0, 100).replace(/[\u0000-\u001f\u007f]/g, " ");
     if (!text) return {results: []};
-    const games = await postGames(`search ${JSON.stringify(text)}; fields ${GAMES_FIELDS}; limit 20;`, signal);
-    return {results: games.filter(game => typeof game.name === "string" && game.name.trim()).map(toResult)};
+    const start = revision;
+    const result = await searches(start + ":" + text, signal, async shared => {
+        const rows = await postGames(`search ${JSON.stringify(text)}; fields ${GAMES_FIELDS}; limit 20;`, shared);
+        return {results: rows.filter(game => typeof game.name === "string" && game.name.trim()).map(toResult)};
+    });
+    if (start !== revision) throw new Error("igdbCancelled");
+    recent = {items: result.results, expires: Date.now() + 60000};
+    return result;
 }
 
 export async function getIgdbGame(id: string, signal?: AbortSignal) {
-    const igdbId = /^igdb-(\d+)$/.exec(id)?.[1];
-    if (!igdbId) return null;
-    const [game] = await postGames(`fields ${GAMES_FIELDS}; where id = ${igdbId}; limit 1;`, signal);
-    return game && String(game.id) === igdbId && typeof game.name === "string" && game.name.trim() ? toResult(game) : null;
+    if (!catalogId(id, true)) return null;
+    signal?.throwIfAborted();
+    const cached = recent && recent.expires > Date.now() && recent.items.find(game => game.id === id);
+    if (cached) return cached;
+    const igdbId = id.slice(5);
+    return games(revision + ":" + id, signal, async shared => {
+        const [game] = await postGames(`fields ${GAMES_FIELDS}; where id = ${igdbId}; limit 1;`, shared);
+        return game && String(game.id) === igdbId && typeof game.name === "string" && game.name.trim() ? toResult(game) : null;
+    }, Boolean);
 }
 
 export async function getIgdbSeries(id: string, signal?: AbortSignal) {
-    const igdbId = /^igdb-(\d+)$/.exec(id)?.[1];
-    if (!igdbId) return [];
+    if (!catalogId(id, true)) return [];
+    return seriesRequests(revision + ":" + id, signal, shared => readSeries(id.slice(5), shared));
+}
+
+async function readSeries(igdbId: string, signal: AbortSignal) {
     const fields = ["franchises", "collections"].flatMap(group => SERIES_FIELDS.map(field => `${group}.games.${field}`));
     const [game] = await postGames(`fields ${fields.join(",")}; where id = ${igdbId}; limit 1;`, signal);
+    if (!game || String(game.id) !== igdbId) throw new Error("igdbSearch");
     const series = new Map<number, IgdbGame>();
     for (const group of [...(game?.franchises ?? []), ...(game?.collections ?? [])]) {
         if (!Array.isArray(group?.games)) continue;
@@ -255,4 +288,43 @@ export async function getIgdbSeries(id: string, signal?: AbortSignal) {
         released: releaseDate(entry.first_release_date),
         background_image: image(entry.cover?.image_id, "cover_big") ?? "",
     }));
+}
+
+export async function getIgdbProfile(id: string, signal: AbortSignal) {
+    if (!catalogId(id, true)) throw new Error("catalogRestricted");
+    const numeric = id.slice(5);
+    return profiles(revision + ":" + id, signal, async shared => {
+        const body = `query games "profile" {
+            fields id,name,first_release_date,themes.name,age_ratings.rating_category.rating,game_modes.name,player_perspectives.name,
+                game_engines.name,game_type.type,involved_companies.developer,involved_companies.company.name,
+                websites.type.type,websites.url;
+            where id = ${numeric}; limit 1;
+        };
+        query game_time_to_beats "duration" {
+            fields game_id,hastily,normally,completely;
+            where game_id = ${numeric}; limit 1;
+        };`;
+        const rows = await post("multiquery", body, shared);
+        const details = rows.find(row => row?.name === "profile")?.result;
+        if (!Array.isArray(details)) throw new Error("igdbSearch");
+        if (!details.length) throw new Error("catalogNotFound");
+        const game = details[0];
+        if (String(game?.id) !== numeric) throw new Error("igdbSearch");
+        if (!allowedContent(game)) throw new Error("catalogRestricted");
+        const durations = rows.find(row => row?.name === "duration")?.result;
+        const time = Array.isArray(durations) ? durations.find(row => String(row?.game_id) === numeric) : null;
+        const companies = Array.isArray(game.involved_companies) ? game.involved_companies : [];
+        const websites = Array.isArray(game.websites) ? game.websites : [];
+        return additionalInfo({
+            name: game.name, released: releaseDate(game.first_release_date),
+            developers: companies.flatMap((entry: any) => entry?.developer ? [entry.company] : []),
+            website: websites.find((site: any) => site?.type?.type === "Official" || site?.category === 1)?.url,
+        }, {
+            profile: {modes: game.game_modes, perspectives: game.player_perspectives, themes: game.themes,
+                type: game.game_type?.type, engines: game.game_engines},
+            time_to_beat: time ? {main_seconds: time.hastily, main_extra_seconds: time.normally,
+                completionist_seconds: time.completely} : null,
+            unavailable: !Array.isArray(durations) || (durations.length && !time) ? ["time-to-beat"] : [],
+        });
+    }, info => !info.partial);
 }

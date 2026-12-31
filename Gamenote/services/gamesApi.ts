@@ -1,209 +1,131 @@
-import { GAMENOTE_API_KEY } from '@/constants/env'
-import {allowedContent, catalogId, catalogItem, screenshots, seriesItems} from "@/utils/catalog"
+import {GAMENOTE_API_KEY} from "@/constants/env";
+import {achievementCount, allowedContent, catalogId, catalogItem, screenshots, seriesItems, additionalInfo, type AdditionalInfo} from "@/utils/catalog";
+import {catalogBackoff, catalogRequests} from "@/services/catalogRequests";
 
-const BASE_URL = 'https://api.gamenote.eu/api'
-const key = encodeURIComponent(GAMENOTE_API_KEY)
+const BASE_URL = "https://api.gamenote.eu/api/games";
+const INCLUDE = "?include=profile,time-to-beat";
+const backoff = catalogBackoff();
 
-function catalogResults(items: unknown) {
-  return Array.isArray(items) ? items.map(item => catalogItem(item)).filter(Boolean) : []
+class InvalidOverview extends Error {}
+
+async function request(path: string, signal: AbortSignal) {
+    backoff();
+    const response = await fetch(BASE_URL + path, {signal, headers: {Authorization: "Bearer " + GAMENOTE_API_KEY}});
+    backoff(response);
+    if (response.status === 502) throw new InvalidOverview("catalogDetails");
+    if (response.status === 404) throw new Error("catalogNotFound");
+    if (response.status !== 200) throw new Error("catalogSearch");
+    return response.json();
 }
 
-export async function searchGames(query: string, page = 1, signal?: AbortSignal) {
-  const response = await fetch(
-    `${BASE_URL}/games?key=${key}&search=${encodeURIComponent(query.trim())}&page=${page}&page_size=20`, {signal}
-  )
-  if (!response.ok) throw new Error("catalogSearch")
-  const data = await response.json()
-  if (!Array.isArray(data?.results)) throw new Error("catalogSearch")
-  return {...data, results: catalogResults(data.results)}
+async function list(path: string, signal: AbortSignal) {
+    const data = await request(path, signal);
+    if (!Array.isArray(data?.results)) throw new Error("catalogSearch");
+    return {...data, results: data.results.map((item: unknown) => catalogItem(item)).filter(Boolean)};
 }
 
-async function fetchDetails(id: string, signal: AbortSignal) {
-  const response = await fetch(BASE_URL + "/games/" + id + "?key=" + key, {signal})
-  if (!response.ok) throw new Error("catalogDetails")
-  const raw = await response.json()
-  if (raw && !allowedContent(raw)) throw new Error("catalogRestricted")
-  const game = catalogItem(raw)
-  if (!game || String(game.id) !== id) throw new Error("catalogDetails")
-  return game
+const lists = catalogRequests<Awaited<ReturnType<typeof list>>>();
+export function searchGames(query: string, page = 1, signal?: AbortSignal) {
+    const path = `?search=${encodeURIComponent(query.trim())}&page=${page}&page_size=20`;
+    return lists(path, signal, shared => list(path, shared));
 }
 
-type DetailRequest = {
-  controller: AbortController
-  result: ReturnType<typeof fetchDetails>
-  readers: number
-  expires: number
+function checkedGame(raw: any, id: string) {
+    if (raw && (!allowedContent(raw) || !allowedContent(raw.display?.profile ?? {}))) throw new Error("catalogRestricted");
+    const game = catalogItem(raw);
+    if (!game || String(game.id) !== id) throw new Error("catalogDetails");
+    return game;
 }
 
-const details = new Map<string, DetailRequest>()
-
-function sharedDetails(id: string) {
-  const current = details.get(id)
-  if (current && current.expires > Date.now()) return current
-  const controller = new AbortController()
-  const request: DetailRequest = {
-    controller, result: fetchDetails(id, controller.signal), readers: 0, expires: Infinity,
-  }
-  details.set(id, request)
-  void request.result.then(() => {
-    request.expires = Date.now() + 15000
-    for (const [key, item] of details) {
-      if (item.expires !== Infinity && (item.expires <= Date.now() || details.size > 12)) details.delete(key)
-    }
-  }, () => {
-    if (details.get(id) === request) details.delete(id)
-  })
-  return request
-}
-
+const details = catalogRequests<ReturnType<typeof checkedGame>>();
 export async function getGameDetails(id: string, signal?: AbortSignal, reportFailure = false) {
-  if (!catalogId(id)) return null
-  try {
-    signal?.throwIfAborted()
-    const request = sharedDetails(id)
-    request.readers++
-    let cancel: (() => void) | undefined
+    if (!catalogId(id)) return null;
     try {
-      if (!signal) return await request.result
-      const aborted = new Promise<never>((_, reject) => {
-        cancel = () => reject(signal.reason ?? new Error("aborted"))
-        signal.addEventListener("abort", cancel, {once: true})
-      })
-      return await Promise.race([request.result, aborted])
-    } finally {
-      if (cancel) signal?.removeEventListener("abort", cancel)
-      request.readers--
-      if (!request.readers && request.expires === Infinity && details.get(id) === request) {
-        details.delete(id)
-        request.controller.abort()
-      }
+        return await details(id, signal, async shared => checkedGame(await request("/" + id, shared), id));
+    } catch (error) {
+        if (reportFailure) throw error;
+        return null;
     }
-  } catch (error) {
-    if (reportFailure) throw error
-    return null
-  }
 }
 
-export async function getGameScreenshots(id: string, signal?: AbortSignal) {
-  if (!catalogId(id)) return []
-  try {
-    const response = await fetch(
-      `${BASE_URL}/games/${id}/screenshots?key=${key}`, {signal}
-    )
+async function readOverview(id: string, path: string, expanded: boolean, signal: AbortSignal) {
+    const data = await request(path, signal).catch(async error => {
+        if (!(error instanceof InvalidOverview)) throw error;
+        // Neispravna galerija može sakriti valjanu igru.
+        const game = checkedGame(await request("/" + id + (expanded ? INCLUDE : ""), signal), id);
+        const shots = await request("/" + id + "/screenshots", signal).catch(() => null);
+        signal.throwIfAborted();
+        return {game, display: game.display, screenshots: shots ?? {results: []}, incomplete: true};
+    });
+    const game = checkedGame(data?.game, id);
+    if (!Array.isArray(data.screenshots?.results)) throw new Error("catalogDetails");
+    const info = expanded ? additionalInfo(game, data.display) : undefined;
+    const shots = screenshots(data.screenshots.results);
+    signal.throwIfAborted();
+    if (info && !info.partial) profiles.remember("/" + id + INCLUDE, info);
+    if (expanded && !data.incomplete) overviews.remember("/" + id + "/overview", {game, shots, info: undefined, incomplete: false});
+    return {game, shots, info, incomplete: !!data.incomplete};
+}
 
-    if (!response.ok) {
-      return []
+type Overview = {game: ReturnType<typeof checkedGame>; shots: ReturnType<typeof screenshots>; info?: AdditionalInfo; incomplete: boolean};
+const overviews = catalogRequests<Overview>();
+const profiles = catalogRequests<AdditionalInfo>(120000);
+
+export async function getGameOverview(id: string, signal?: AbortSignal, expanded = false) {
+    if (!catalogId(id)) throw new Error("catalogRestricted");
+    const path = "/" + id + "/overview" + (expanded ? INCLUDE : "");
+    return overviews(path, signal, shared => readOverview(id, path, expanded, shared), value => !value.incomplete && !value.info?.partial);
+}
+
+export async function getGameProfile(id: string, signal: AbortSignal) {
+    if (!catalogId(id)) throw new Error("catalogRestricted");
+    const path = "/" + id + INCLUDE;
+    return profiles(path, signal, async shared => {
+        const game = checkedGame(await request(path, shared), id);
+        return additionalInfo(game, game.display);
+    }, info => !info.partial);
+}
+
+const series = catalogRequests<NonNullable<ReturnType<typeof seriesItems>>>();
+export async function getGameSeries(id: string, signal?: AbortSignal) {
+    if (!catalogId(id)) return {results: []};
+    try {
+        const results = await series(id, signal, async shared => {
+            const items = seriesItems((await request("/" + id + "/game-series", shared))?.results);
+            if (!items) throw new Error("catalogDetails");
+            return items;
+        });
+        return {results};
+    } catch {
+        return {results: []};
     }
-
-    const data = await response.json()
-    return screenshots(data.results)
-  } catch {
-    return []
-  }
 }
 
 export async function getGameAchievements(id: string) {
-  try {
-    const gameDetails = await getGameDetails(id)
-
-    if (!gameDetails) {
-      return { count: 0, results: [] }
-    }
-
-    let achievementCount = 0
-
-    if (gameDetails.achievements_count && gameDetails.achievements_count > 0) {
-      achievementCount = gameDetails.achievements_count
-    }
-
-    if (achievementCount === 0 && gameDetails.parent_achievements && gameDetails.parent_achievements.length > 0) {
-      achievementCount = gameDetails.parent_achievements.length
-    }
-
-
-    return {
-      count: achievementCount,
-      results: gameDetails.parent_achievements || []
-    }
-  } catch {
-    return { count: 0, results: [] }
-  }
+    const game = await getGameDetails(id);
+    return {count: achievementCount(game) ?? 0, results: game?.parent_achievements ?? []};
 }
 
-export async function getPopularGames() {
-  try {
-    const today = new Date()
-    const oneYearAgo = new Date()
-    oneYearAgo.setFullYear(today.getFullYear() - 1)
-
-    const startDate = oneYearAgo.toISOString().split('T')[0] // YYYY-MM-DD format
-    const endDate = today.toISOString().split('T')[0] // YYYY-MM-DD format
-
-    const response = await fetch(
-      `${BASE_URL}/games?key=${key}&dates=${startDate},${endDate}&metacritic=75,100&ordering=-metacritic&page_size=10`
-    )
-
-    if (!response.ok) {
-      return []
+async function homeGames(path: string) {
+    try {
+        return (await lists(path, undefined, shared => list(path, shared))).results;
+    } catch {
+        return [];
     }
-
-    const data = await response.json()
-    return catalogResults(data.results)
-  } catch {
-    return []
-  }
 }
 
-export async function getRecentGames() {
-  try {
-    const response = await fetch(
-      `${BASE_URL}/games?key=${key}&ordering=-released&page_size=10`
-    )
-
-    if (!response.ok) {
-      return []
-    }
-
-    const data = await response.json()
-    return catalogResults(data.results)
-  } catch {
-    return []
-  }
+export function getPopularGames() {
+    const today = new Date();
+    const lastYear = new Date(today);
+    lastYear.setFullYear(today.getFullYear() - 1);
+    return homeGames(`?dates=${lastYear.toISOString().slice(0, 10)},${today.toISOString().slice(0, 10)}&metacritic=75,100&ordering=-metacritic&page_size=10`);
 }
 
-export async function getThisYearGames() {
-  try {
-    const today = new Date()
-    const currentYear = today.getFullYear()
-    const startOfYear = `${currentYear}-01-01`
-    const todayFormatted = today.toISOString().split('T')[0] // YYYY-MM-DD format
-
-    const response = await fetch(
-      `${BASE_URL}/games?key=${key}&dates=${startOfYear},${todayFormatted}&ordering=-added&page_size=10`
-    )
-
-    if (!response.ok) {
-      return []
-    }
-
-    const data = await response.json()
-    return catalogResults(data.results)
-  } catch {
-    return []
-  }
+export function getRecentGames() {
+    return homeGames("?ordering=-released&page_size=10");
 }
 
-export async function getGameSeries(gameId: string, signal?: AbortSignal) {
-  if (!catalogId(gameId)) return {results: []}
-  try {
-    const response = await fetch(`${BASE_URL}/games/${gameId}/game-series?key=${key}`, {signal})
-
-    if (!response.ok) {
-      return { results: [] }
-    }
-
-    return {results: seriesItems((await response.json()).results) ?? []}
-  } catch {
-    return { results: [] }
-  }
+export function getThisYearGames() {
+    const today = new Date();
+    return homeGames(`?dates=${today.getFullYear()}-01-01,${today.toISOString().slice(0, 10)}&ordering=-added&page_size=10`);
 }

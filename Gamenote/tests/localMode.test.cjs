@@ -13,9 +13,11 @@ function load(path, imports) {
     const {outputText} = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX}});
     const module = {exports: {}};
     new Function("require", "module", "exports", outputText)(name => {
+        if (name === "@/components/AdditionalGameInfo") return {__esModule: true, default: "additional-info"};
         if (name === "@/components/GameMetadata" || name === "@/components/CatalogAdd") return {};
         if (name === "@/components/GameSeries") return load("components/GameSeries.tsx", imports);
         if (name === "@/hooks/useImpact") return {useImpact: () => () => {}};
+        if (name === "@/services/catalogRequests") return load("services/catalogRequests.ts", {});
         if (name === "@/utils/catalog") return load("utils/catalog.ts", {});
         if (name === "@/hooks/useLibraryPreference") return {
             clearLibraryPreferences: imports[name]?.clearLibraryPreferences ?? (async () => {}),
@@ -383,13 +385,14 @@ test("A deletion on the first cloud page preserves the local edits and links of 
     assert.ok((await saved()).game_groups.some(link => link.game_id === lastGame.db_id && link.group_id === group.id));
 });
 
-function localSettings(mode, data = {}, backup = {}, preferences = {}, language = "en") {
+function localSettings(mode, data = {}, backup = {}, preferences = {}, language = "en", params = {}) {
     const {storageSize} = require(`../translations/${language}.json`).screens.localMode;
     const translate = (key, options) => key === "screens.localMode.storageSize" ? storageSize.replace("{{size}}", options.size) : key;
     const element = (type, props, key) => ({type, props, key});
     const ModalButton = Symbol("ModalButton");
     let actions, background, unmount, alertTitle;
     const {default: LocalModeSettings} = load("app/settings/local-mode.tsx", {
+        "expo-router": {useLocalSearchParams: () => params},
         "@/hooks/useLibraryPreference": preferences,
         "@/hooks/usePhotoPicker": {}, "@/hooks/useLocalScreenshots": {},
         "@/components/ScreenViewport": {ScreenViewport: "viewport", ScreenScrollView: "scroll"},
@@ -520,7 +523,7 @@ test("IGDB uses SecureStore and reuses the Twitch token for direct catalog reque
         requests.push({url, init});
         if (url === "https://id.twitch.tv/oauth2/token") return Response.json({access_token: "fake-token", expires_in: 3600});
         return Response.json([{
-            id: 71, name: "Catalog Game", cover: {image_id: "ab12"}, aggregated_rating: 85.5,
+            id: 71, name: "Catalog Game", screenshots: [{image_id: "sc12"}], cover: {image_id: "ab12"}, aggregated_rating: 85.5,
             age_ratings: [
                 {organization: {id: 1, name: "PEGI"}, rating_category: {id: 3, rating: "18"}},
                 {organization: {id: 24, name: "ESRB"}, rating_category: {id: 103, rating: "Everyone 10+"}},
@@ -535,6 +538,7 @@ test("IGDB uses SecureStore and reuses the Twitch token for direct catalog reque
     const response = await api.searchIgdbGames('A "game"');
     await api.searchIgdbGames("Another");
     assert.equal(response.results[0].id, "igdb-71");
+    assert.match(response.results[0].background_image_additional, /sc12.jpg$/);
     assert.equal(response.results[0].igdb_rating, 86);
     assert.ok(!("metacritic" in response.results[0]));
     assert.equal(response.results[0].esrb_rating.name, "Everyone 10+");
@@ -1041,7 +1045,10 @@ test("Search hides results from the previous profile before the new catalog resp
         "@/context/theme": {useTheme: () => ({theme: "light", themeColors: {}})},
         "@/context/settings": {useSettings: () => ({compactCards: false})},
         "@/hooks/useUserGames": {useUserGames: () => ({games: [], refresh: () => refreshes++})},
-        "@/services/gamesApi": {searchGames: async () => ({results: [{id: 42}]})},
+        "@/services/gamesApi": {searchGames: async term => {
+            if (term === "failed") throw new Error("offline");
+            return {results: [{id: 42}]};
+        }},
         "@/services/igdbApi": {IgdbCredentialsMissing: class extends Error {}, searchIgdbGames: async () => ({results: [{id: "igdb-42"}]})},
     });
     const render = () => { hookIndex = 0; return Search(); };
@@ -1070,6 +1077,15 @@ test("Search hides results from the previous profile before the new catalog resp
     assert.deepEqual(catalog(), [{id: 42}]);
     await openSource();
     assert.deepEqual(alerts, []);
+    header.headerSearchBarOptions.onChangeText({nativeEvent: {text: "failed"}});
+    render();
+    const stopFailed = effect();
+    context.mock.timers.tick(400);
+    await Promise.resolve();
+    assert.deepEqual(catalog(), [{id: 42}]);
+    const failedList = findElement(render(), node => node.type === "catalog");
+    assert.ok(findElement(failedList.props.ListHeaderComponent, node => node.props?.children === "catalog.previous"));
+    stopFailed();
 
     activeSource = "local";
     assert.deepEqual(catalog(), []);
@@ -1133,7 +1149,8 @@ test("Sample groups and game details allow navigation without edit actions", con
         "@/constants/navigationTheme": {useNavigationTheme: () => ({}), useGameDetailsOptions: () => ({})},
         "@/components/ScreenViewport": {ScreenFlatList: "list"}, "@/components/ScreenshotCarousel": {},
         "@/components/SortMenu": {}, "@/components/GroupShareButton": {__esModule: true, default: "share"},
-        "@/components/GameLibraryList": {__esModule: true, default: "list"}, "@/context/settings": {useSettings: () => ({compactCards: true, display: {collapseDetails: false}})},
+        "@/components/GameLibraryList": {__esModule: true, default: "list"}, "@/context/settings": {useSettings: () => ({compactCards: true, display: {genreText: false}})},
+        "@/components/GameDetailsSegmentedControl": {__esModule: true, default: "segmented"},
         "@/components/GameShareButton": {}, "@/components/ImageGallery": {},
     };
     const {default: Groups} = load("app/(tabs)/groups/_layout.tsx", imports);
@@ -1195,8 +1212,10 @@ test("Sample groups and game details allow navigation without edit actions", con
     assert.equal(findElement(sample, node => node.props?.disabled && node.props.onPress), undefined);
     const button = (tree, title) => findElement(tree, node => node.type === "button" &&
         findElement(node, child => child.props?.children === title));
-    const toggle = button(sample, "gameDetails.detailsSection");
-    assert.equal(toggle.props.accessibilityState.expanded, true);
+    assert.equal(findElement(sample, node => node.type === "additional-info").props.active, false);
+    const segmented = findElement(sample, node => node.type === "segmented");
+    assert.equal(segmented.props.value, "details");
+    assert.equal(button(sample, "gameDetails.detailsSection"), undefined);
     const series = findElement(sample, node => node.props?.series);
     const timeline = series.type({...series.props, id: Number(series.props.id)});
     const {seriesDestination} = load("utils/catalog.ts", {});
@@ -1207,8 +1226,12 @@ test("Sample groups and game details allow navigation without edit actions", con
     assert.deepEqual(seriesDestination([mirrored, direct], 143613, false).records, [mirrored]);
     assert.ok(findElement(timeline, node => node.props?.children?.includes?.("gameDetails.earlier")));
     assert.ok(findElement(timeline, node => node.props?.children?.join?.("") === "Splatoon 2 · 2017"));
-    toggle.props.onPress();
-    assert.equal(button(hooks.render(Details), "gameDetails.detailsSection").props.accessibilityState.expanded, false);
+    segmented.props.onChange("additional");
+    const additional = hooks.render(Details);
+    assert.equal(findElement(additional, node => node.type === "additional-info").props.active, true);
+    assert.equal(findElement(additional, node => node.type === "segmented").props.value, "additional");
+    assert.equal(findElement(additional, node => node.props?.series), undefined);
+    findElement(additional, node => node.type === "segmented").props.onChange("details");
     button(timeline, "Splatoon 3").props.onPress();
     assert.equal(routes[0].pathname, "/(tabs)/search/rawg-details");
     assert.equal(JSON.parse(routes[0].params.game).id, "143613");
@@ -1228,6 +1251,20 @@ test("Sample groups and game details allow navigation without edit actions", con
     findElement(saved, node => node.props?.notes).props.edit();
     assert.equal(routes[1].pathname, "/(modals)/modalEdit");
     assert.equal(routes[1].params.target, "notes");
+    const originalRating = games[0].rating;
+    games[0].rating = undefined;
+    const unrated = hooks.render(Details);
+    assert.deepEqual(groupStars(unrated), Array(5).fill({name: "star", tintColor: "secondary"}));
+    findElement(unrated, node => node.props?.accessibilityLabel === "editGame.ratingLabel").props.onPress();
+    assert.equal(routes[2].params.target, "rating");
+    assert.equal(JSON.parse(routes[2].params.game).rating, undefined);
+    for (const rating of [null, 0]) {
+        games[0].rating = rating;
+        assert.deepEqual(groupStars(hooks.render(Details)), groupStars(unrated));
+    }
+    games[0].rating = 3;
+    assert.deepEqual(groupStars(hooks.render(Details)), groupStars(ratedList.ListHeaderComponent));
+    games[0].rating = originalRating;
     imports["@/context/GroupsContext"].useGroups = () => ({
         groups: [{id: "group"}], getGamesInGroup: () => games.map(game => game.db_id ?? game.game_id),
     });
@@ -1288,6 +1325,7 @@ test("A referenced IGDB game can only be added after its details load successful
     let gallery = Promise.withResolvers();
     const title = "Hyrule Warriors: Age of Calamity";
     const {default: Details} = load("app/(tabs)/search/rawg-details.tsx", {
+        "@/components/GameDetailsSegmentedControl": {__esModule: true, default: "segmented"},
         "@/components/GameShareButton": {},
         "@/components/ScreenViewport": {ScreenViewport: "viewport", ScreenScrollView: "scroll"},
         "@/constants/layout": {screenContent: {}},
@@ -1318,11 +1356,10 @@ test("A referenced IGDB game can only be added after its details load successful
         "@/context/theme": {useTheme: () => ({themeColors: {text: "#FFFFFF"}})},
         "@/components/ImageGallery": {},
         "@/services/gamesApi": {
-            getGameDetails: async id => {
+            getGameOverview: async id => {
                 if (id !== "42") throw Error("catalogRestricted");
-                return {id: 42, name: "Loaded first"};
+                return {game: {id: 42, name: "Loaded first"}, shots: await gallery.promise};
             },
-            getGameScreenshots: () => gallery.promise,
             getGameSeries: async () => { throw Error("offline"); },
         },
         "@/services/igdbApi": {
@@ -1344,7 +1381,7 @@ test("A referenced IGDB game can only be added after its details load successful
     button(failed, "screens.localMode.retry").props.onPress();
     assert.equal(button(render(), "addGame.title"), undefined);
     requests[1].resolve({
-        id: "igdb-72", name: title, released: "2018-02-03", publishers: [{name: "Studio"}],
+        id: "igdb-72", name: title, released: "2018-02-03", publishers: [{name: "Studio"}, {name: "Bandai Namco"}],
         short_screenshots: [{image: "https://images.example/shot.jpg"}], igdb_rating: 86,
     });
     await Promise.resolve();
@@ -1360,19 +1397,19 @@ test("A referenced IGDB game can only be added after its details load successful
     const game = JSON.parse(pushed[0].params.game);
     assert.equal(game.metacriticScore, 86);
     assert.equal(game.releaseDate, "2018-02-03");
-    assert.equal(game.publisher, "Studio");
-    assert.deepEqual(game.screenshot_urls, ["https://images.example/shot.jpg"]);
+    assert.equal(game.publisher, "Studio, Bandai Namco");
+    assert.deepEqual(game.screenshot_urls, Array(2).fill("https://images.example/shot.jpg"));
 
     local = false;
     render();
     await new Promise(resolve => setImmediate(resolve));
     const waiting = render();
-    assert.equal(findElement(waiting, node => node.props?.accessibilityRole === "header").props.children, "Loaded first");
+    assert.equal(findElement(waiting, node => node.props?.accessibilityRole === "header").props.children, title);
     assert.equal(button(waiting, "addGame.title"), undefined);
-    gallery.resolve([null, {image: "https://images.example/cloud.jpg"}]);
+    gallery.resolve([{image: "https://images.example/cloud.jpg"}]);
     await new Promise(resolve => setImmediate(resolve));
     button(render(), "addGame.title").props.onPress();
-    assert.deepEqual(JSON.parse(pushed.at(-1).params.game).screenshot_urls, ["https://images.example/cloud.jpg"]);
+    assert.deepEqual(JSON.parse(pushed.at(-1).params.game).screenshot_urls, Array(2).fill("https://images.example/cloud.jpg"));
     for (cloudId of ["43", "44"]) {
         if (cloudId === "44") gallery = Promise.withResolvers();
         render();
@@ -1724,10 +1761,10 @@ test("The local-mode switch opens credential setup once and restores the selecte
         return {render, isCloudSourceAvailable};
     }
     const accountFree = await mount();
-    assert.deepEqual(accountFree.render().display, {collapseDetails: false, genreText: false, showGroupSearch: true});
+    assert.deepEqual(accountFree.render().display, {genreText: false, showGroupSearch: true});
     accountFree.render().setDisplayOption("showGroupSearch", false);
-    for (const key of ["collapseDetails", "genreText"]) accountFree.render().setDisplayOption(key, true);
-    assert.deepEqual((await mount()).render().display, {collapseDetails: true, genreText: true, showGroupSearch: false});
+    accountFree.render().setDisplayOption("genreText", true);
+    assert.deepEqual((await mount()).render().display, {genreText: true, showGroupSearch: false});
     assert.equal(accountFree.render().claimLocalModeOnboarding(), false);
     await accountFree.render().activateLocalMode();
     assert.equal(accountFree.render().activeSource, "local");
@@ -3714,4 +3751,54 @@ test("Gallery exports local and remote photos and cleans up on cancellation and 
     await assert.rejects(exportPhoto(item, controller.signal));
     assert.equal(shared.length, 2);
     assert.deepEqual(removed, [...shared, shared[0]]);
+});
+
+test("Cloud gallery survives SQLite reopen and a new mirrored hero preserves gameplay and attachments", async () => {
+    const {data, reopen, saved} = fixture();
+    const images = ["art", "one", "two"].map(key => "https://images.example/" + key);
+    const row = {id: "cloud", game_api_id: "71", title: "Game", screenshot_urls: JSON.stringify(images)};
+    const mirror = mirrorFixture(data, async table => ({data: table === "games" ? [row] : [], error: null}));
+    await mirror.syncLocalMirror("my-account", () => true, {name: "Player", profileUrl: ""});
+    const [item] = (await saved()).games;
+    assert.deepEqual(item.screenshot_urls, images);
+    await data.updateLocalGame(item.db_id, {}, undefined, {added: [photo(7)], removed: []});
+    const next = "https://images.example/new";
+    row.screenshot_urls = JSON.stringify([next]);
+    await mirror.syncLocalMirror("my-account", () => true);
+    const restarted = reopen();
+    const [record] = (await restarted.loadLocalData()).games;
+    assert.equal(record.game_id, "71");
+    assert.deepEqual(record.screenshot_urls, [next, images[1], images[2]]);
+    assert.deepEqual(await photosFor(restarted, record.db_id), [7]);
+});
+
+test("Only a new catalog game suggests the achievement total and respects manual corrections", () => {
+    const {catalogGame} = load("utils/catalog.ts", {});
+    const item = {id: 42, name: "Game", platforms: [{platform: {id: 6}}], achievements_count: 53};
+    const modal = gameModal({}, undefined, "cloud");
+    modal.params.game = JSON.stringify(catalogGame(item, item, []));
+    const total = () => findElement(modal.render(), node => node.props?.accessibilityLabel === "ui.total").props;
+    assert.equal(total().value, "53");
+    total().onChangeText("60");
+    modal.select("Steam Achievements", "completion_standard");
+    assert.equal(total().value, "100");
+    modal.select("Completion %", "trophies_psn");
+    assert.equal(total().value, "60");
+    const choose = gameModal({}, undefined, "cloud");
+    choose.params.game = JSON.stringify(catalogGame(item, {...item, platforms: [{id: 6}, {id: 167}]}, []));
+    choose.select("editGame.platformDefault", "PlayStation 5");
+    assert.equal(findElement(choose.render(), node => node.props?.accessibilityLabel === "ui.total").props.value, "53");
+    const noCount = {...item, achievements_count: 0};
+    assert.equal(catalogGame(noCount, noCount, []).progress_total, undefined);
+    assert.equal(catalogGame(item, noCount, []).progress_total, 53);
+    assert.equal(catalogGame(item, {...noCount, parent_achievements: [{}, {}]}, []).progress_total, 2);
+    const edit = gameModal({}, {...game("Old"), db_id: "saved", platform: "Dreamcast", progress_total: 12}, "cloud");
+    assert.equal(findElement(edit.render(), node => node.props?.accessibilityLabel === "ui.total").props.value, "12");
+});
+
+
+test("IGDB setup from game details starts at the credentials section", () => {
+    const mode = {document: {profile: {}, games: [], groups: [], platforms: [], trackers: [], mirrors: {}}, storageSize: 0};
+    const {tree} = localSettings(mode, {}, {}, {}, "en", {igdb: "1"});
+    assert.equal(tree.props.children[0].props.title, "screens.localMode.igdb");
 });

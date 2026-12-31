@@ -1,4 +1,5 @@
-import {catalogScoreColor, seriesDestination, catalogGame, catalogItem, parseParam, screenshots as validShots, seriesItems} from "@/utils/catalog";
+import AdditionalGameInfo from "@/components/AdditionalGameInfo";
+import {catalogScoreColor, seriesDestination, catalogGame, catalogItem, parseParam, catalogGallery, seriesItems, type AdditionalInfo} from "@/utils/catalog";
 import GameShareButton from "@/components/GameShareButton";
 import {screenContent} from "@/constants/layout";
 import {ScreenScrollView, ScreenViewport} from "@/components/ScreenViewport";
@@ -8,14 +9,15 @@ import {getIgdbGame, getIgdbSeries} from "@/services/igdbApi";
 import {useEffect, useState} from "react";
 import {useLocalSearchParams, Stack, useRouter, useSegments} from "expo-router";
 import GameSeries from "@/components/GameSeries";
-import GameMetadata from "@/components/GameMetadata";
+import GameMetadata, {PublisherMetadata} from "@/components/GameMetadata";
+import GameDetailsSegmentedControl, {type GameDetailsSection} from "@/components/GameDetailsSegmentedControl";
 import {ActionSheetIOS, ActivityIndicator, StyleSheet, Text, View, Pressable} from "react-native";
 import {useTheme} from "@/context/theme";
 import {SymbolView} from "expo-symbols";
 import {useTranslation} from "react-i18next";
 import {Game} from "@/common/Game";
 import {SeriesGame} from "@/common/GameSeries";
-import {getGameDetails, getGameScreenshots, getGameSeries} from "@/services/gamesApi";
+import {getGameOverview, getGameSeries} from "@/services/gamesApi";
 import {useUserGames} from "@/hooks/useUserGames";
 
 export default function RAWGDetailsScreen() {
@@ -31,8 +33,10 @@ export default function RAWGDetailsScreen() {
   const rawgData = catalogItem(parseParam(rawgParam), isLocal);
 
   const [enrichedData, setEnrichedData] = useState<any>(null);
+  const [info, setInfo] = useState<AdditionalInfo>();
   const [screenshots, setScreenshots] = useState<string[]>([]);
   const [seriesData, setSeriesData] = useState<SeriesGame[] | undefined>(undefined);
+  const [detailsSection, setDetailsSection] = useState<GameDetailsSection>("details");
   const [isLoading, setIsLoading] = useState(!isLocal && !!rawgData?.id);
   const [extrasPending, setExtrasPending] = useState(!isLocal);
   const [detailError, setDetailError] = useState("ui.service");
@@ -45,10 +49,12 @@ export default function RAWGDetailsScreen() {
   const [previousId, setPreviousId] = useState(id);
   if (previousId !== id) {
     setPreviousId(id);
+    setDetailsSection("details");
     setExtrasPending(!isLocal);
     setIsLoading(!isLocal);
     setEnrichedData(null);
     setDetailError("ui.service");
+    setInfo(undefined);
     setScreenshots([]);
     setSeriesData(undefined);
   }
@@ -92,12 +98,15 @@ export default function RAWGDetailsScreen() {
       setExtrasPending(false);
     }, 12000);
 
-    const main = getGameDetails(id, signal, true).then(details => {
-      if (!signal.aborted) setEnrichedData(details);
+    const main = getGameOverview(id, signal, true).then(overview => {
+      if (signal.aborted) return;
+      setEnrichedData(overview.game);
+      setScreenshots(overview.shots.map(shot => shot.image));
+      setInfo(overview.info);
     }).catch(error => {
       if (signal.aborted) return;
       setEnrichedData(null);
-      if (error?.message === "catalogRestricted") {
+      if (/catalogRestricted|catalogNotFound/.test(error?.message)) {
         controller.abort();
         clearTimeout(timeout);
         setDetailError("gameDetails.notFound");
@@ -111,16 +120,12 @@ export default function RAWGDetailsScreen() {
     }).finally(() => {
       if (!signal.aborted) setIsLoading(false);
     });
-    const gallery = getGameScreenshots(id, signal).then(shots => {
-      if (!signal.aborted) setScreenshots(validShots(shots).map(shot => shot.image));
-    });
     const series = getGameSeries(id, signal).then(response => {
       if (!signal.aborted) setSeriesData(seriesItems(response.results));
-    });
-    void Promise.allSettled([gallery, series]).then(() => {
+    }).finally(() => {
       if (!signal.aborted) setExtrasPending(false);
     });
-    void Promise.allSettled([main, gallery, series]).then(() => clearTimeout(timeout));
+    void Promise.allSettled([main, series]).then(() => clearTimeout(timeout));
     return () => {
       clearTimeout(timeout);
       controller.abort();
@@ -163,20 +168,9 @@ export default function RAWGDetailsScreen() {
   const game = catalogGame(rawgData, data, gameScreenshots, seriesData);
   const score = game.metacriticScore;
 
-  const galleryImages: string[] = (() => {
-    const urls: string[] = [];
-    if (gameScreenshots.length > 0) {
-      urls.push(...gameScreenshots);
-    } else if (rawgData.background_image) {
-      urls.push(rawgData.background_image);
-      if (rawgData.short_screenshots && Array.isArray(rawgData.short_screenshots)) {
-        rawgData.short_screenshots.forEach((ss: any) => {
-          if (ss.image) urls.push(ss.image);
-        });
-      }
-    }
-    return [...new Set(urls.flatMap(url => imageUrl(url) || []))];
-  })();
+  const galleryImages = catalogGallery(game, imageUrl);
+  const cover = imageUrl(game.image_url);
+  if (!galleryImages.length && cover) galleryImages.push(cover);
 
   const esrbRating = data.esrb_rating?.name ?? rawgData.esrb_rating?.name ?? 'N/A';
 
@@ -245,15 +239,14 @@ export default function RAWGDetailsScreen() {
               ) : null}
 
               <View style={{padding: 16, gap: 12}}>
+                {showMedia && <GameDetailsSegmentedControl value={detailsSection} onChange={setDetailsSection}/>}
+                {showMedia && <AdditionalGameInfo key={id} id={id} local={isLocal} initial={info}
+                    active={detailsSection === "additional"}/>}
+                {detailsSection === "details" && <View style={{gap: 12}}>
                 <GameMetadata platforms={game.supported}/>
                 <GameMetadata genre={game.genre}/>
 
-                {game.publisher ? (
-                  <View style={{flexDirection: 'row', justifyContent: 'space-between'}}>
-                    <Text style={{color: t.secondaryText, fontSize: 14}}>{tr("gameDetails.developer")}</Text>
-                    <Text style={{color: t.text, fontSize: 14, fontWeight: '600'}}>{game.publisher}</Text>
-                  </View>
-                ) : null}
+                <PublisherMetadata publisher={game.publisher}/>
 
                 {game.releaseDate ? (
                   <View style={{flexDirection: 'row', justifyContent: 'space-between'}}>
@@ -298,6 +291,7 @@ export default function RAWGDetailsScreen() {
                 ) : null}
 
                 {showMedia && <GameSeries title={game.title} series={seriesData} release={game.releaseDate} id={id} onOpen={navigateToReferencedGame}/>}
+                </View>}
               </View>
             </>
           )}

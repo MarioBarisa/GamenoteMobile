@@ -1,11 +1,9 @@
-import {useEffect, useState} from "react";
 import {StyleSheet, Text, View} from "react-native";
 import {Image} from "expo-image";
 import {SymbolView} from "expo-symbols";
 import {useTranslation} from "react-i18next";
 import {useTheme} from "@/context/theme";
 import {gameDate} from "@/common/StatusCommons";
-import {getGameDetails} from "@/services/gamesApi";
 import {catalogScoreColor} from "@/utils/catalog";
 import {platformNames} from "@/components/GameMetadata";
 
@@ -29,38 +27,11 @@ export const CATALOG_PREVIEW_HEIGHT = 410;
 
 type Props = {item: CatalogResult; owned: boolean; local: boolean};
 
-export default function CatalogPreview({item, local, owned}: Props) {
+export default function CatalogPreview({item: game, local, owned}: Props) {
     const {themeColors: c, theme} = useTheme();
     const {t, i18n} = useTranslation();
-    const [details, setDetails] = useState<CatalogResult | null>(null);
-    const [restricted, setRestricted] = useState(false);
-    const id = String(item.id);
-
-    // Expo montira pregled tek na pritisak
-    useEffect(() => {
-        if (local) return;
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 8000);
-        getGameDetails(id, controller.signal, true).then(result => {
-            if (!controller.signal.aborted && result) setDetails(result);
-        }).catch(error => {
-            if (!controller.signal.aborted && error?.message === "catalogRestricted") setRestricted(true);
-        }).finally(() => clearTimeout(timer));
-        return () => {
-            clearTimeout(timer);
-            controller.abort();
-        };
-    }, [id, local]);
-
-    if (restricted) {
-        return <View style={[styles.page, {backgroundColor: c.background}]}>
-            <Text style={{color: c.text, textAlign: "center"}}>{t("gameDetails.notFound")}</Text>
-        </View>;
-    }
-
-    const game = details && String(details.id) === id ? {...item, ...details} : item;
-    const cover = game.background_image ?? item.background_image_additional;
-    const scene = game.background_image_additional ?? game.short_screenshots?.[0]?.image ?? item.short_screenshots?.[0]?.image;
+    const cover = game.background_image ?? game.background_image_additional;
+    const scene = game.background_image_additional ?? game.short_screenshots?.[0]?.image;
     const score = local ? game.igdb_rating : game.metacritic;
     const date = gameDate(game.released)?.toLocaleDateString(i18n.language);
     const genres = game.genres?.map(value => value.name).join(" · ");

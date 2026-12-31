@@ -96,7 +96,7 @@ test("Search normalizes punctuation, accents and recent duplicates", () => {
 
 test("Platform defaults, units and exact completion", () => {
     const options = ["Custom", "PC", "iOS", "PlayStation 5"];
-    assert.deepEqual(progress.platformOptions(options, ["iOS", "PC"]), {options: ["PC", "iOS", "Custom", "PlayStation 5"], initial: undefined});
+    assert.deepEqual(progress.platformOptions(options, ["iOS", "PC"]), {options: ["PC", "iOS", "Other"], initial: undefined});
     assert.equal(progress.platformOptions(options, ["Other", "PC"]).initial, "PC");
     assert.equal(progress.platformOptions(options).initial, undefined);
     for (const name of ["PlayStation 4", "PlayStation 5"]) {
@@ -444,6 +444,11 @@ test("Library and catalog cards show separate actions and details", async () => 
             dimensions.push(rows.map(row => Object.assign({}, ...[row.props.style].flat()).height));
             assert.equal(texts(card).find(text => text.children === game.title).numberOfLines, compact ? 1 : 2);
             assert.equal(rows[1].props.style[0].flexWrap, "nowrap");
+            for (const rating of [undefined, null, 0]) {
+                const unrated = GameCard({game: {...game, rating}, compact, width: compact ? 150 : 390, tab: "home"});
+                const row = unrated.props.children.props.children[1].props.children[1];
+                assert.deepEqual(row.props.children[1].props.children.map(star => star.props.name), Array(5).fill("star"));
+            }
             if (status) {
                 assert.equal(texts(rows[1])[0].numberOfLines, 1);
                 assert.equal(rows[1].props.children[1].props.children.length, 5);
@@ -511,8 +516,7 @@ test("Quick add checks the selected game, filters media and respects cancellatio
     const {fetchCatalogGame} = load("components/CatalogAdd.tsx", {
         react: {}, "react/jsx-runtime": {}, "react-native": {}, "react-i18next": {}, "@/context/localMode": {}, "@/context/theme": {},
         "@/services/gamesApi": {
-            getGameDetails: async () => item,
-            getGameScreenshots: async () => [{image: shot}, {image: "file:///private.jpg"}],
+            getGameOverview: async () => ({game: item, shots: [{image: shot}, {image: "file:///private.jpg"}]}),
             getGameSeries: async () => ({results: [{id: 3, name: "Three"}, {id: 8, name: "Eight", adult: true}]}),
         },
         "@/services/igdbApi": {
@@ -523,11 +527,11 @@ test("Quick add checks the selected game, filters media and respects cancellatio
     const {signal} = new AbortController();
     const game = await fetchCatalogGame("42", false, signal);
     assert.deepEqual(game.supported, ["PC", "Other"]);
-    assert.deepEqual(game.screenshot_urls, [shot]);
+    assert.deepEqual(game.screenshot_urls, [shot, shot]);
     assert.deepEqual(game.series.map(entry => entry.id), [3]);
     const local = await fetchCatalogGame("igdb-42", true, signal);
     assert.equal(local.metacriticScore, 87);
-    assert.deepEqual(local.screenshot_urls, [shot]);
+    assert.deepEqual(local.screenshot_urls, [shot, shot]);
     assert.deepEqual(local.series, []);
     await assert.rejects(fetchCatalogGame("42", true, signal), /catalogRestricted/);
     await assert.rejects(fetchCatalogGame("43", false, signal), /catalogRestricted/);
@@ -540,21 +544,26 @@ test("Platforms use full names and genre icons reveal their names on tap", () =>
     const display = {genreText: false};
     let selected = "";
     const jsx = (type, props) => ({type, props});
-    const {default: Metadata} = load("components/GameMetadata.tsx", {
+    const {default: Metadata, PublisherMetadata} = load("components/GameMetadata.tsx", {
         react: {useState: () => [selected, value => { selected = value; }]},
         "react/jsx-runtime": {jsx, jsxs: jsx}, "react-native": {StyleSheet: {create: styles => styles}},
         "react-i18next": {useTranslation: () => ({t: key => key})}, "react-native-svg": {},
         "@/context/theme": {useTheme: () => ({themeColors: {text: "#123456"}})},
         "@/context/settings": {useSettings: () => ({display})},
-        "@/constants/platformIcons": load("constants/platformIcons.ts"),
+        "@/constants/catalogIcons.json": require("../constants/catalogIcons.json"),
         "@/constants/genres.json": require("../constants/genres.json"),
     });
     const platforms = () => Metadata({platforms: ["PC", "Other", "unknown", "PC", "PlayStation 5"]}).props.children[1].props;
     const genres = () => Metadata({genre: "Racing, Racing, Adventure"}).props.children[1];
-    assert.equal(platforms().children, "PC, Other, PlayStation 5");
+    assert.deepEqual(platforms().items, ["PC", "Other", "unknown", "PlayStation 5"]);
+    assert.equal(platforms().platform, true);
+    const xbox = Metadata({platforms: ["Xbox One", "Xbox Series X/S"]}).props.children[1];
+    const buttons = xbox.type(xbox.props).props.children[0].props.children;
+    assert.equal(buttons.length, 1);
+    assert.equal(buttons[0].props.accessibilityLabel, "Xbox One, Xbox Series X/S");
     const renderIcons = () => genres().type(genres().props).props.children;
     const [row, space] = renderIcons();
-    assert.ok(space.props.style[0].height > 0);
+    assert.ok(space.props.style[0].minHeight > 0);
     assert.equal(space.props.children, "");
     assert.equal(row.props.style.flexWrap, "wrap");
     assert.equal(row.props.children.length, 2);
@@ -564,9 +573,70 @@ test("Platforms use full names and genre icons reveal their names on tap", () =>
     assert.match(icon.type(icon.props).props.xml, /<svg.*#123456/);
     racing.onPress();
     assert.equal(renderIcons()[1].props.children, "Racing");
-    assert.equal(renderIcons()[1].props.style[0].height, space.props.style[0].height);
+    assert.equal(renderIcons()[1].props.style[0].minHeight, space.props.style[0].minHeight);
     renderIcons()[0].props.children[0].props.onPress();
     assert.equal(renderIcons()[1].props.children, "");
     display.genreText = true;
     assert.equal(genres().props.children, "Racing, Adventure");
+    const publisher = PublisherMetadata({publisher: "  Studio, Bothtec, Inc.  "});
+    assert.equal(publisher.props.style.alignItems, "flex-start");
+    assert.equal(publisher.props.children[0].props.children, "gameDetails.publisher");
+    assert.equal(publisher.props.children[1].props.children, "Studio, Bothtec, Inc.");
+    assert.equal(publisher.props.children[1].props.style[0].flex, 1);
+    assert.equal(publisher.props.children[1].props.style[0].textAlign, "right");
+    assert.equal(publisher.props.children[1].props.numberOfLines, undefined);
+    assert.equal(PublisherMetadata({publisher: " "}), null);
+});
+
+test("Game details segmented control uses the native segmented picker", () => {
+    const jsx = (type, props) => ({type, props});
+    let changed = "";
+    const {default: Control} = load("components/GameDetailsSegmentedControl.tsx", {
+        react: {},
+        "react/jsx-runtime": {jsx, jsxs: jsx},
+        "react-native": {StyleSheet: {create: styles => styles}},
+        "@expo/ui/swift-ui": {Host: "host", Picker: "picker", Text: "swiftText"},
+        "@expo/ui/swift-ui/modifiers": {
+            font: options => ({kind: "font", options}),
+            lineLimit: limit => ({kind: "lineLimit", limit}),
+            minimumScaleFactor: factor => ({kind: "minimumScaleFactor", factor}),
+            pickerStyle: style => ({kind: "pickerStyle", style}),
+            tag: value => ({kind: "tag", value}),
+        },
+        "react-i18next": {useTranslation: () => ({t: key => key})},
+        "@/context/theme": {useTheme: () => ({theme: "dark"})},
+    });
+    const tree = Control({value: "details", onChange: value => { changed = value; }});
+    assert.equal(tree.type, "host");
+    assert.equal(tree.props.alignment, "center");
+    assert.equal(tree.props.colorScheme, "dark");
+    assert.equal(tree.props.style.width, "100%");
+    const picker = tree.props.children;
+    assert.equal(picker.type, "picker");
+    assert.equal(picker.props.label, "gameDetails.detailsSection");
+    assert.equal(picker.props.selection, "details");
+    assert.deepEqual(picker.props.modifiers, [{kind: "pickerStyle", style: "segmented"}]);
+    const labels = picker.props.children;
+    assert.equal(labels.length, 2);
+    assert.equal(labels[0].props.children, "gameDetails.detailsSection");
+    assert.equal(labels[1].props.children, "gameDetails.additionalInfoSection");
+    assert.equal(labels[0].props.modifiers[0].value, "details");
+    assert.equal(labels[1].props.modifiers[0].value, "additional");
+    assert.equal(labels[1].props.modifiers[2].factor, 0.75);
+    assert.equal(labels[1].props.modifiers[3].limit, 1);
+    picker.props.onSelectionChange("additional");
+    assert.equal(changed, "additional");
+});
+
+test("Catalog games retain every unique publisher name", () => {
+    const {catalogGame} = load("utils/catalog.ts", {});
+    const game = catalogGame({id: 42, name: "Sample", publishers: [{name: "Fallback"}]}, {
+        name: "Sample",
+        publishers: [{name: " CSK Research Institute "}, {name: "Bothtec, Inc."},
+            {name: "CSK Research Institute"}, {name: ""}],
+    }, []);
+    assert.equal(game.publisher, "CSK Research Institute, Bothtec, Inc.");
+    const fallback = catalogGame({id: 42, name: "Sample", publishers: [{name: "Fallback"}]},
+        {name: "Sample", publishers: []}, []);
+    assert.equal(fallback.publisher, "Fallback");
 });

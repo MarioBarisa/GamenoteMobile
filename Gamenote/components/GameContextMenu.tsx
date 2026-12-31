@@ -1,3 +1,4 @@
+import {webUrl} from "@/utils/catalog";
 import {useRef, useState, type ReactNode} from "react";
 import GalleryPhoto from "@/components/GalleryPhoto";
 import {useLocalScreenshots, type GalleryItem} from "@/hooks/useLocalScreenshots";
@@ -29,10 +30,13 @@ function SavedGamePreview({game, imageUri, height}: Pick<Props, "game" | "imageU
     const {theme, themeColors: c} = useTheme();
     const {t, i18n} = useTranslation();
     const {isLocal, imageUrl} = useGamePresentation();
-    const first = game.screenshot_urls?.find(url => imageUrl(url));
-    const {photos} = useLocalScreenshots(isLocal && !first ? game : undefined);
+    const first = game.screenshot_urls?.[0];
+    const hero = webUrl(first) ? imageUrl(first) : undefined;
     const [failed, setFailed] = useState<GalleryItem[]>([]);
-    const backdrop = [imageUrl(first), photos[0], imageUrl(game.background_image), imageUri].find(item => item && !failed.includes(item));
+    const {photos} = useLocalScreenshots(isLocal && (!hero || failed.includes(hero)) ? game : undefined);
+    const backdrop = [hero, photos[0], webUrl(game.background_image) ? imageUrl(game.background_image) : undefined, imageUri].find(item => item && !failed.includes(item));
+    const text = backdrop ? "#FFFFFF" : c.text;
+    const secondary = backdrop ? "#EEEEEE" : c.secondaryText;
     const status = game.status && STATUS_CONFIG[game.status];
     const start = gameDate(game.start_date)?.toLocaleDateString(i18n.language);
     const end = gameDate(game.end_date)?.toLocaleDateString(i18n.language);
@@ -42,7 +46,7 @@ function SavedGamePreview({game, imageUri, height}: Pick<Props, "game" | "imageU
     const hasNotes = !!game.notes?.trim();
     const longTitle = game.title.length > LONG_TITLE;
     const title = (
-        <Text style={[styles.title, {color: c.text}]} numberOfLines={longTitle ? 4 : 3}
+        <Text style={[styles.title, {color: text}]} numberOfLines={longTitle ? 4 : 3}
               adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15}>
             {game.title}
         </Text>
@@ -54,7 +58,7 @@ function SavedGamePreview({game, imageUri, height}: Pick<Props, "game" | "imageU
                 <GalleryPhoto item={backdrop} style={StyleSheet.absoluteFill} blurRadius={19} contentFit="cover"
                               accessible={false} cachePolicy={isLocal ? "memory" : "memory-disk"}
                               onFailure={() => setFailed(previous => [...previous, backdrop])}/>
-                <View style={[StyleSheet.absoluteFill, {backgroundColor: theme === "dark" ? "rgba(8,10,16,0.64)" : "rgba(255,255,255,0.76)"}]}/>
+                <View style={[StyleSheet.absoluteFill, {backgroundColor: "rgba(8,10,16,0.64)"}]}/>
             </View>}
             {longTitle && title}
             <View style={[styles.row, {gap: 14, width: "100%", flexGrow: 1, flexShrink: 1}]}>
@@ -62,38 +66,38 @@ function SavedGamePreview({game, imageUri, height}: Pick<Props, "game" | "imageU
                 <View style={{flex: 1, minWidth: 0, gap: 7}}>
                     {!longTitle && title}
                     {status && <Text style={[styles.status, {backgroundColor: status.bg, color: status.text}]}>{status.label}</Text>}
-                    {!!game.platform && <Text style={[styles.meta, {color: c.text}]} numberOfLines={2}
+                    {!!game.platform && <Text style={[styles.meta, {color: text}]} numberOfLines={2}
                                               adjustsFontSizeToFit maxFontSizeMultiplier={1.15}>{game.platform}</Text>}
                     <View style={styles.row}>
                         {typeof game.play_time === "number" && <>
-                            <SymbolView name="clock" size={15} tintColor={c.secondaryText}/>
-                            <Text style={[styles.meta, {color: c.text}]}>{game.play_time.toLocaleString(i18n.language)} h</Text>
+                            <SymbolView name="clock" size={15} tintColor={secondary}/>
+                            <Text style={[styles.meta, {color: text}]}>{game.play_time.toLocaleString(i18n.language)} h</Text>
                         </>}
                         {typeof game.rating === "number" && <>
                             <SymbolView name="star.fill" size={15} tintColor="#FF9F0A"/>
-                            <Text style={[styles.meta, {color: c.text}]}>{game.rating}/5</Text>
+                            <Text style={[styles.meta, {color: text}]}>{game.rating}/5</Text>
                         </>}
                     </View>
                 </View>
             </View>
             {(hasTotal || progress) && <View style={{gap: 7}}>
                 <View style={[styles.row, {justifyContent: "space-between"}]}>
-                    <Text style={[styles.meta, {color: c.secondaryText}]}>{t("gameDetails.progressLabel")}</Text>
-                    <Text style={[styles.meta, {color: c.text}]}>{progress ?? [game.progress_value, game.progress_total].join("/")}</Text>
+                    <Text style={[styles.meta, {color: secondary}]}>{t("gameDetails.progressLabel")}</Text>
+                    <Text style={[styles.meta, {color: text}]}>{progress ?? [game.progress_value, game.progress_total].join("/")}</Text>
                 </View>
                 {hasTotal && <View style={[styles.track, {backgroundColor: c.backgroundModal}]}>
                     <View style={{height: 5, width: `${percent}%`, backgroundColor: c.accent}}/>
                 </View>}
             </View>}
             {(start || end) && <View style={styles.row}>
-                <SymbolView name="calendar" size={15} tintColor={c.secondaryText}/>
-                <Text style={[styles.meta, {color: c.secondaryText}]}>
+                <SymbolView name="calendar" size={15} tintColor={secondary}/>
+                <Text style={[styles.meta, {color: secondary}]}>
                     {start && end ? start + " – " + end : start ? t("gameDetails.startLabel") + start : t("gameDetails.endLabel") + end}
                 </Text>
             </View>}
             {hasNotes && <View style={[styles.row, {alignItems: "flex-start", flexShrink: 1}]}>
-                <SymbolView name="note.text" size={16} tintColor={c.secondaryText}/>
-                <Text numberOfLines={3} style={{flex: 1, fontSize: 14, lineHeight: 19, color: c.text}}>{game.notes}</Text>
+                <SymbolView name="note.text" size={16} tintColor={secondary}/>
+                <Text numberOfLines={3} style={{flex: 1, fontSize: 14, lineHeight: 19, color: text}}>{game.notes}</Text>
             </View>}
         </View>
     );

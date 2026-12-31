@@ -26,7 +26,7 @@ import {useGroups} from "@/context/GroupsContext";
 import {
     STATUS_CONFIG, GAME_STATUSES, gameDate
 } from "@/common/StatusCommons";
-import {PROGRESS_MODES, type ProgressModeKey, platformFields, platformOptions} from "@/common/ProgressSources";
+import {PROGRESS_MODES, type ProgressModeKey, platformFields, platformOptions, trackerTotal} from "@/common/ProgressSources";
 import {useTranslation} from "react-i18next";
 import SelectMenu from "@/components/SelectMenu";
 
@@ -56,7 +56,9 @@ function GameForm({gameParam}: {gameParam?: string}) {
         'PC', 'iOS', 'Android', 'Other'
     ] as const;
 
-    const {options: PLATFORMS, initial} = platformOptions(available, ravgGame.supported);
+    const {options: PLATFORMS, initial} = platformOptions(available, manual ? undefined : ravgGame.supported ?? []);
+    const defaults = initial ? platformFields(initial) : undefined;
+    const [achievementTotal, setAchievementTotal] = useState(ravgGame.progress_total);
     const [form, setForm] = useState<Partial<Game>>({
         status: undefined,
         rating: undefined,
@@ -65,10 +67,10 @@ function GameForm({gameParam}: {gameParam?: string}) {
         start_date: undefined,
         end_date: undefined,
         progress_value: undefined,
-        progress_total: initial && platformFields(initial).progress_unit === "%" ? 100 : undefined,
+        progress_total: trackerTotal(defaults?.progress_mode, achievementTotal),
         platform: undefined,
         progress_mode: undefined,
-        ...(initial ? platformFields(initial) : {}),
+        ...defaults,
     });
     const [picking, setPicking] = useState(false);
     const [photos, setPhotos] = useState<LocalPhotoChanges>({added: [], removed: []});
@@ -188,7 +190,7 @@ function GameForm({gameParam}: {gameParam?: string}) {
                         label={form.platform ?? tr('editGame.platformDefault')}
                         options={PLATFORMS.map(p => ({label: p, value: p}))}
                         selected={form.platform}
-                        onSelect={value => fields.changeTracker(value)}
+                        onSelect={value => fields.changeTracker(value, undefined, achievementTotal)}
                     />
                 </View>
                 {fields.error("platform")}
@@ -198,7 +200,7 @@ function GameForm({gameParam}: {gameParam?: string}) {
                         label={form.progress_mode ? progressModes.find(m => m.key === form.progress_mode)?.label : tr('editGame.progressDefault')}
                         options={progressModes.map(m => ({label: m.label, value: m.key}))}
                         selected={form.progress_mode}
-                        onSelect={value => fields.changeTracker(form.platform, value as ProgressModeKey)}
+                        onSelect={value => fields.changeTracker(form.platform, value as ProgressModeKey, achievementTotal)}
                     />
                 </View>
                 <View {...fields.row("progress")} style={styles.progressRow}>
@@ -223,7 +225,12 @@ function GameForm({gameParam}: {gameParam?: string}) {
                         }]}
                                    value={form.progress_total?.toString() ?? ''}
                                    onChangeText={v => {
-                                       if (/^\d*$/.test(v)) patch('progress_total', v === '' ? undefined : Number(v));
+                                       if (!/^\d*$/.test(v)) return;
+                                       const total = v === '' ? undefined : Number(v);
+                                       if (ravgGame.progress_total && (!form.progress_mode || form.progress_unit === "achv" || form.progress_unit === "trophies")) {
+                                           setAchievementTotal(total);
+                                       }
+                                       patch('progress_total', total);
                                    }}
                                    maxFontSizeMultiplier={1.4} keyboardType="number-pad"
                                    placeholder={tr('editGame.achievementPlaceholder')}

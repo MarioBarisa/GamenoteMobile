@@ -430,3 +430,13 @@ test("Ručno osvježavanje tijekom ciljane provjere čeka cijelu kolekciju", asy
     await refresh;
     assert.deepEqual(store.getMirrorGames(user).map(game => game.title), ["Latest", "2", "3"]);
 });
+
+test("Mirror cache retains reserved slot and duplicate gameplay fallback", async context => {
+    const {store, user, queries, loadGames, tick, row, reply} = fixture(context);
+    const images = ["https://example.test/a", "https://example.test/a", "https://example.test/b"];
+    const pending = loadGames();
+    await tick();
+    reply(queries[0], [{...row("1"), screenshot_urls: JSON.stringify(images)}]);
+    await pending;
+    assert.deepEqual(store.getGamesSnapshot(user).games[0].screenshot_urls, images);
+});

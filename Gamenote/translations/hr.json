@@ -1,4 +1,25 @@
 {
+  "catalog": {
+    "duration": "Procijenjeno trajanje igre",
+    "story": "Glavna priča",
+    "extras": "Priča i dodaci",
+    "complete": "100 %",
+    "hours": "{{hours}} h",
+    "modes": "Načini igranja",
+    "perspectives": "Perspektiva",
+    "themes": "Teme",
+    "type": "Vrsta igre",
+    "developers": "Razvojni studio",
+    "engines": "Engine",
+    "noEngine": "Nema podataka",
+    "website": "Službena stranica",
+    "loading": "Učitavanje…",
+    "empty": "Za ovu igru nema dodatnih informacija.",
+    "partial": "Neki podaci trenutačno nisu dostupni.",
+    "credentials": "Za prikaz dodatnih informacija u lokalnom načinu rada unesi svoje IGDB podatke za pristup.",
+    "setup": "Unesi IGDB podatke",
+    "previous": "Prethodni rezultati za „{{query}}”"
+  },
   "ui": {
     "discard": "Odbaci izmjene",
     "confirm": "Odbaci izmjene?",
@@ -592,8 +613,9 @@
     "now": "Sada",
     "notesLabel": "Tvoje bilješke:",
     "detailsSection": "Detalji igre",
+    "additionalInfoSection": "Dodatne informacije",
     "genre": "Žanr",
-    "developer": "Developer",
+    "publisher": "Izdavač",
     "releaseYear": "Godina izlaska",
     "metacritic": "Metacritic Ocjena:",
     "igdbScore": "IGDB ocjena:",
@@ -647,7 +669,6 @@
     "accentDefault": "Zadano",
     "accentCustom": "Prilagođena boja",
     "more": "Više opcija izgleda",
-    "collapseDetails": "Sažmi detalje igre pri otvaranju",
     "genreText": "Žanrovi kao tekst"
   },
   "accountErrors": {

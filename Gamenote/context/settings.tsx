@@ -19,7 +19,7 @@ export function isCloudSourceAvailable() {
     return cloudAvailable;
 }
 
-const displayDefaults = {collapseDetails: false, genreText: false, showGroupSearch: true};
+const displayDefaults = {genreText: false, showGroupSearch: true};
 type DisplayOption = keyof typeof displayDefaults;
 
 type SettingsContextValue = {
@@ -87,7 +87,6 @@ export function SettingsProvider({children}: { children: ReactNode }) {
             if (settings[VIBRATIONS_KEY] !== null) setVibrationsEnabled(settings[VIBRATIONS_KEY] === "true");
             if (settings[COMPACT_KEY] !== null) setCompactCards(settings[COMPACT_KEY] === "true");
             setDisplay({
-                collapseDetails: settings.collapseDetails === "true",
                 genreText: settings.genreText === "true",
                 showGroupSearch: settings.showGroupSearch !== "false",
             });

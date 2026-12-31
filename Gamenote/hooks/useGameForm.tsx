@@ -7,7 +7,7 @@ import {useTranslation} from "react-i18next";
 import {useTheme} from "@/context/theme";
 import type {Game} from "@/common/Game";
 import {type DateOrigin, endsBeforeStart, gameDate, localISODate, type GameStatus, statusChange} from "@/common/StatusCommons";
-import {isProgressModeKey, PROGRESS_MODE_MAP, platformFields, trackerFields, validTrackerProgress, type ProgressModeKey} from "@/common/ProgressSources";
+import {isProgressModeKey, PROGRESS_MODE_MAP, platformFields, trackerFields, trackerTotal, validTrackerProgress, type ProgressModeKey} from "@/common/ProgressSources";
 
 export function useGameForm(form: Partial<Game>, setForm: (next: Partial<Game>) => void, adding: boolean,
                             requireTitle: boolean, requirePlatform: boolean, target?: string) {
@@ -111,14 +111,16 @@ export function useGameForm(form: Partial<Game>, setForm: (next: Partial<Game>) 
             </Pressable>
         </>;
     }
-    function changeTracker(platform: string | undefined, tracker?: ProgressModeKey) {
+    function changeTracker(platform: string | undefined, tracker?: ProgressModeKey, achievements?: number) {
         if (!tracker && !platform) return;
         const fields = tracker ? trackerFields(platform, tracker) : platformFields(platform ?? "");
         if (fields.platform === form.platform && fields.progress_mode === mode) return;
         const next = {...form, ...fields};
         if (fields.progress_mode !== mode) {
             if (mode) next.progress_value = undefined;
-            if (mode || total == null) next.progress_total = fields.progress_unit === "%" ? 100 : undefined;
+            if (mode || total == null || achievements != null) {
+                next.progress_total = trackerTotal(fields.progress_mode, achievements);
+            }
         }
         setForm(next);
     }

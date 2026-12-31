@@ -33,7 +33,6 @@ export default function Appearance() {
             </View>
             <View style={[styles.card, {backgroundColor: c.card}]}>
                 <Text accessibilityRole="header" style={{color: c.secondaryText, fontSize: 14}}>{t("gameDetails.detailsSection")}</Text>
-                {option("collapseDetails", display.collapseDetails, on => setDisplayOption("collapseDetails", on))}
                 {option("genreText", display.genreText, on => setDisplayOption("genreText", on))}
             </View>
         </ScreenScrollView>

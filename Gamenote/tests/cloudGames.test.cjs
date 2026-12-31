@@ -207,18 +207,20 @@ test("Catalog requests preserve special characters and pass through cancellation
     const controller = new AbortController();
     const urls = [];
     context.mock.method(globalThis, "fetch", async (url, options) => {
-        if (urls.length !== 1) assert.equal(options.signal, controller.signal);
+        assert.ok(options.signal instanceof AbortSignal);
+        assert.ok(options.headers.Authorization.startsWith("Bearer "));
+        assert.equal(new URL(url).searchParams.has("key"), false);
         if (urls.length === 4) return new Response(null, {status: 503});
         urls.push(new URL(url));
         return Response.json({results: []});
     });
     await catalog.searchGames(" A & B #2 ", 1, controller.signal);
     await catalog.getGameDetails("42", controller.signal);
-    await catalog.getGameScreenshots("42", controller.signal);
+    await assert.rejects(catalog.getGameOverview("42", controller.signal), /catalogDetails/);
     await catalog.getGameSeries("42", controller.signal);
     await assert.rejects(catalog.searchGames("retry", 1, controller.signal), /catalogSearch/);
     assert.equal(urls.length, 4);
-    assert.deepEqual(urls.map(url => url.pathname), ["/api/games", "/api/games/42", "/api/games/42/screenshots", "/api/games/42/game-series"]);
+    assert.deepEqual(urls.map(url => url.pathname), ["/api/games", "/api/games/42", "/api/games/42/overview", "/api/games/42/game-series"]);
     assert.equal(urls[0].searchParams.get("search"), "A & B #2");
 });
 
@@ -327,7 +329,7 @@ test("Neispravni dodaci, blokirani rezultati i nevaljane rute ne ulaze u katalog
         results: [valid, null, ...restricted.map(item => ({...valid, ...item}))],
     }));
     assert.equal((await api.searchGames("anything")).results.length, 1);
-    assert.deepEqual(await api.getGameScreenshots("2"), []);
+    await assert.rejects(api.getGameOverview("2"), /catalogDetails/);
     assert.deepEqual((await api.getGameSeries("2")).results.map(item => item.name), ["Game"]);
     await assert.rejects(api.getGameDetails("2", undefined, true), /catalogDetails/);
 });

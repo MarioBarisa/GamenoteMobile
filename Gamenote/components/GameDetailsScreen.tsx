@@ -1,6 +1,7 @@
-import {catalogScoreColor, seriesDestination} from "@/utils/catalog";
-import {useSettings} from "@/context/settings";
+import AdditionalGameInfo from "@/components/AdditionalGameInfo";
+import {catalogScoreColor, seriesDestination, catalogGallery} from "@/utils/catalog";
 import GameShareButton from "@/components/GameShareButton";
+import GameDetailsSegmentedControl, {type GameDetailsSection} from "@/components/GameDetailsSegmentedControl";
 import {useCopy} from "@/hooks/useCopy";
 import {useLocalScreenshots, type GalleryItem} from "@/hooks/useLocalScreenshots";
 import {screenContent} from "@/constants/layout";
@@ -10,7 +11,7 @@ import {useGamePresentation} from "@/context/localMode";
 import {useLocalSearchParams, Stack, useRouter, useSegments} from "expo-router";
 import {useState} from "react";
 import GameSeries from "@/components/GameSeries";
-import GameMetadata from "@/components/GameMetadata";
+import GameMetadata, {PublisherMetadata} from "@/components/GameMetadata";
 import {ActionSheetIOS, StyleSheet, Text, View, Pressable} from "react-native";
 import {Game} from "@/common/Game";
 import {SeriesGame} from "@/common/GameSeries";
@@ -45,9 +46,8 @@ export default function GameDetailsScreen() {
     const {t: tr, i18n} = useTranslation();
     const {theme, themeColors: t} = useTheme();
     const [contentWidth, setContentWidth] = useState(0);
+    const [detailsSection, setDetailsSection] = useState<GameDetailsSection>("details");
     const isLargeScreen = contentWidth >= 400;
-    const {display} = useSettings();
-    const [showDetails, setShowDetails] = useState(!display.collapseDetails);
     const {game: gameParam} = useLocalSearchParams<{ game: string }>()
     const {games: userGames} = useUserGames();
     const {isLocal, canEditLibrary, imageUrl, platformStyle, trackers} = useGamePresentation();
@@ -67,6 +67,12 @@ export default function GameDetailsScreen() {
         : !isLocal && parsed?.game_id ? userGames.find(entry => !entry.db_id && entry.game_id === parsed.game_id) : undefined;
     const {copy, copied} = useCopy();
     const {photos, failed} = useLocalScreenshots(isLocal ? game ?? undefined : undefined);
+    const identity = JSON.stringify([isLocal, game?.db_id, game?.game_id]);
+    const [previous, setPrevious] = useState(identity);
+    if (previous !== identity) {
+        setPrevious(identity);
+        setDetailsSection("details");
+    }
     if (!game) {
         return (
             <ScreenViewport backgroundColor={t.background}>
@@ -104,7 +110,7 @@ export default function GameDetailsScreen() {
     };
 
 
-    const galleryImages: GalleryItem[] = [...new Set((game.screenshot_urls ?? []).flatMap(url => imageUrl(url) || []))];
+    const galleryImages: GalleryItem[] = catalogGallery(game, imageUrl);
     for (const photo of photos) galleryImages.push(photo);
     const platform = platformStyle(game.platform);
     const tracker = trackers?.find(item => item.key === game.progress_mode);
@@ -116,6 +122,7 @@ export default function GameDetailsScreen() {
 
     const hasProgressValue = typeof game.progress_value === 'number' && (game.progress_value > 0 || mode?.key.startsWith("local_"));
     const label = hasProgressValue ? progressLabel(game.progress_mode, game.progress_value, game.progress_total) : null;
+    const rating = game.rating ?? 0;
 
     return (
         <>
@@ -206,20 +213,21 @@ export default function GameDetailsScreen() {
                                     </Text>
                                 </Pressable>
                             ) : (
-                                <Text onPress={editAction("progress")} style={{fontSize: 16, fontWeight: '600', color: t.secondaryText}}>{tr("gameDetails.noProgress")}</Text>)}
+                                <Text onPress={editAction("progress")} style={{flexShrink: 1, fontSize: 16, fontWeight: '600', color: t.secondaryText}}>{tr("gameDetails.noProgress")}</Text>)}
 
-                            {typeof game.rating === 'number' && (
-                                <Pressable accessibilityRole={canEdit ? "button" : undefined} disabled={!canEdit} onPress={editAction("rating")} accessibilityLabel={game.rating + "/5"} style={{flexDirection: 'row', gap: 4}}>
-                                    {[1, 2, 3, 4, 5].map(star => (
-                                        <SymbolView
-                                            key={star}
-                                            name={star <= game.rating! ? 'star.fill' : 'star'}
-                                            style={{width: 24, height: 24}}
-                                            tintColor={star <= game.rating! ? '#FF9F0A' : t.secondaryText}
-                                        />
-                                    ))}
-                                </Pressable>
-                            )}
+                            <Pressable accessibilityRole={canEdit ? "button" : undefined} disabled={!canEdit}
+                                       onPress={editAction("rating")} hitSlop={{top: 10, bottom: 10}}
+                                       accessibilityLabel={game.rating == null ? tr("editGame.ratingLabel") : rating + "/5"}
+                                       style={{flexDirection: 'row', gap: 4}}>
+                                {[1, 2, 3, 4, 5].map(star => (
+                                    <SymbolView
+                                        key={star}
+                                        name={star <= rating ? 'star.fill' : 'star'}
+                                        style={{width: 24, height: 24}}
+                                        tintColor={star <= rating ? '#FF9F0A' : t.secondaryText}
+                                    />
+                                ))}
+                            </Pressable>
 
                         </View>
 
@@ -298,43 +306,13 @@ export default function GameDetailsScreen() {
                     backgroundColor: t.card,
                     borderColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA',
                 }]}>
-                    <Pressable
-                        accessibilityRole="button" accessibilityState={{expanded: showDetails}}
-                        onPress={() => setShowDetails(prev => !prev)}
-                        style={{
-                            flexDirection: 'row',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            padding: 16,
-                        }}
-                    >
-                        <Text style={{color: t.text, fontSize: 18, fontWeight: '700'}}>
-                            {tr("gameDetails.detailsSection")}
-                        </Text>
-                        <SymbolView
-                            name={showDetails ? 'chevron.up' : 'chevron.down'}
-                            style={{width: 18, height: 18}}
-                            tintColor={t.secondaryText}
-                        />
-                    </Pressable>
-
-                    {showDetails && (
-                        <View style={{
-                            paddingHorizontal: 16,
-                            paddingTop: 12,
-                            gap: 12,
-                            borderTopWidth: StyleSheet.hairlineWidth,
-                            borderTopColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA',
-                        }}>
+                    <View style={{padding: 16, gap: 12}}>
+                        <GameDetailsSegmentedControl value={detailsSection} onChange={setDetailsSection}/>
+                        <AdditionalGameInfo key={identity} saved={game} local={isLocal} active={detailsSection === "additional"}/>
+                        {detailsSection === "details" && <View style={{gap: 12}}>
                             <GameMetadata genre={game.genre}/>
 
-                            {game.publisher ? (
-                                <View style={{flexDirection: 'row', justifyContent: 'space-between'}}>
-                                    <Text style={{color: t.secondaryText, fontSize: 14}}>{tr("gameDetails.developer")}</Text>
-                                    <Text
-                                        style={{color: t.text, fontSize: 14, fontWeight: '600', flex: 1, textAlign: 'right'}}>{game.publisher}</Text>
-                                </View>
-                            ) : null}
+                            <PublisherMetadata publisher={game.publisher}/>
 
                             {game.releaseDate ? (
                                 <View style={{flexDirection: 'row', justifyContent: 'space-between'}}>
@@ -386,8 +364,8 @@ export default function GameDetailsScreen() {
                                 </View>
                             ) : null}
 
-                        </View>
-                    )}
+                        </View>}
+                    </View>
                 </View>
 
             </ScreenScrollView>

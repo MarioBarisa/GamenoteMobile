@@ -1,3 +1,4 @@
+import {useLocalSearchParams} from "expo-router";
 import {useFormSave} from "@/hooks/useFormSave";
 import {clearLibraryPreferences} from "@/hooks/useLibraryPreference";
 import {usePhotoPicker} from "@/hooks/usePhotoPicker";
@@ -145,7 +146,8 @@ export default function LocalModeSettings() {
     const [trackerError, setTrackerError] = useState<string>();
     const [backup, setBackup] = useState<"export" | "import" | null>(null);
     const [platformError, setPlatformError] = useState<string>();
-    const [showCredentials, setShowCredentials] = useState(false);
+    const {igdb} = useLocalSearchParams<{igdb?: string}>();
+    const [showCredentials, setShowCredentials] = useState(igdb === "1");
     const [deleting, setDeleting] = useState(false);
     const pendingColor = useRef<{tracker: boolean; name: string; value: string; timer: ReturnType<typeof setTimeout>} | null>(null);
 
@@ -310,8 +312,23 @@ export default function LocalModeSettings() {
         </> : <ActivityIndicator color={c.accent}/>}
     </ScreenViewport>;
 
+    const credentialsSection = <Section title={t("screens.localMode.igdb")}>
+            {igdbConfigured === null ? <ActivityIndicator color={c.accent}/> :
+                <Description>{t(igdbConfigured ? "screens.localMode.configured" : "screens.localMode.unconfigured")}</Description>}
+            {showCredentials ? <IgdbCredentialsForm onSaved={() => setShowCredentials(false)}/> :
+                <ModalButton secondary label={t(igdbConfigured ? "screens.localMode.editCredentials" : "screens.localMode.addCredentials")}
+                             onPress={() => setShowCredentials(true)}/>}
+            {igdbConfigured && !showCredentials && <ModalButton secondary destructive disabled={deleting}
+                label={t("ui.forgetIgdb")} onPress={() => Alert.alert(t("ui.forgetIgdb"), undefined, [
+                    {text: t("common.cancel"), style: "cancel"},
+                    {text: t("ui.remove"), style: "destructive", onPress: () => {
+                        void forgetCredentials().catch(() => Alert.alert(t("screens.localMode.storageError")));
+                    }},
+                ])}/>}
+        </Section>;
     const size = new Intl.NumberFormat(i18n.language, {maximumFractionDigits: 1}).format(storageSize / (1024 * 1024));
     return <ScreenScrollView backgroundColor={c.background} contentContainerStyle={[screenContent.form, styles.container]} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled">
+        {igdb === "1" && credentialsSection}
         <Section title={t("screens.localMode.profile")}>
             <ProfileFields key={JSON.stringify([resetRevision, document.profile])} profile={document.profile}/>
         </Section>
@@ -383,20 +400,7 @@ export default function LocalModeSettings() {
                 mirrorBusy && <ActivityIndicator color={c.accent}/>}
             {mirrorError && <ModalText error>{t("screens.localMode.mirrorError")}</ModalText>}
         </Section>}
-        <Section title={t("screens.localMode.igdb")}>
-            {igdbConfigured === null ? <ActivityIndicator color={c.accent}/> :
-                <Description>{t(igdbConfigured ? "screens.localMode.configured" : "screens.localMode.unconfigured")}</Description>}
-            {showCredentials ? <IgdbCredentialsForm onSaved={() => setShowCredentials(false)}/> :
-                <ModalButton secondary label={t(igdbConfigured ? "screens.localMode.editCredentials" : "screens.localMode.addCredentials")}
-                             onPress={() => setShowCredentials(true)}/>}
-            {igdbConfigured && !showCredentials && <ModalButton secondary destructive disabled={deleting}
-                label={t("ui.forgetIgdb")} onPress={() => Alert.alert(t("ui.forgetIgdb"), undefined, [
-                    {text: t("common.cancel"), style: "cancel"},
-                    {text: t("ui.remove"), style: "destructive", onPress: () => {
-                        void forgetCredentials().catch(() => Alert.alert(t("screens.localMode.storageError")));
-                    }},
-                ])}/>}
-        </Section>
+        {igdb !== "1" && credentialsSection}
         <Section title={t("screens.localMode.storage")}>
             <DatabaseStatus key={resetRevision}/>
             <Description>{t("screens.localMode.gameCount", {count: document.games.length})}</Description>
