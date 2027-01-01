@@ -9,9 +9,9 @@ import {gameDate} from "@/common/StatusCommons";
 import {catalogScoreColor} from "@/utils/catalog";
 import CatalogPreview, {CATALOG_PREVIEW_HEIGHT, type CatalogResult} from "@/components/CatalogPreview";
 
-type CatalogProps = {item: CatalogResult; owned: boolean; local: boolean; onOpen: () => void};
+type CatalogProps = {item: CatalogResult; owned: boolean; local: boolean; push?: boolean; onOpen?: () => void};
 
-export const CatalogGameCard = memo(function CatalogGameCard({item, owned, local, onOpen}: CatalogProps) {
+export const CatalogGameCard = memo(function CatalogGameCard({item, owned, local, push, onOpen}: CatalogProps) {
   const {t, i18n} = useTranslation();
   const {themeColors: c, theme} = useTheme();
   const score = local ? item.igdb_rating : item.metacritic;
@@ -36,7 +36,7 @@ export const CatalogGameCard = memo(function CatalogGameCard({item, owned, local
   );
 
   return (
-    <Link href={{pathname: "/catalog", params: {game: JSON.stringify(item)}}} asChild onPress={onOpen}>
+    <Link push={push} href={{pathname: "/catalog", params: {game: JSON.stringify(item)}}} asChild onPress={onOpen}>
       <Link.Trigger>
         <Pressable accessibilityLabel={label} accessibilityRole="link">
           <View style={[styles.card, {backgroundColor: c.card, borderColor: theme === "dark" ? "#2C2C2E" : "#E5E5EA"}]}>
@@ -59,7 +59,7 @@ export const CatalogGameCard = memo(function CatalogGameCard({item, owned, local
       </Link.Preview>
       <Link.Menu>
         <Link.MenuAction icon="plus.circle" onPress={() => {
-          onOpen();
+          onOpen?.();
           router.push({pathname: "/(modals)/addGameModal", params: {catalogId: String(item.id)}});
         }}>{t("addGame.addButton")}</Link.MenuAction>
       </Link.Menu>

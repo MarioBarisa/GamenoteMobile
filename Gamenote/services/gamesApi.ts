@@ -30,6 +30,12 @@ export function searchGames(query: string, page = 1, signal?: AbortSignal) {
     return lists(path, signal, shared => list(path, shared));
 }
 
+export async function getSimilarGames(id: string, signal: AbortSignal) {
+    if (!catalogId(id)) throw new Error("catalogRestricted");
+    const path = "/" + id + "/similar";
+    return lists(path, signal, shared => list(path, shared));
+}
+
 function checkedGame(raw: any, id: string) {
     if (raw && (!allowedContent(raw) || !allowedContent(raw.display?.profile ?? {}))) throw new Error("catalogRestricted");
     const game = catalogItem(raw);

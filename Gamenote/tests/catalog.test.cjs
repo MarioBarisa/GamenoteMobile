@@ -120,17 +120,19 @@ test("Partial data can recover and missing estimates do not hide the rest", asyn
     assert.throws(() => additionalInfo({}, {profile: {themes: ["Erotic"]}}), /catalogRestricted/);
 });
 
-function panel(api, igdb) {
+function panel(api, igdb, component = "AdditionalGameInfo") {
     const slots = [];
     let index, focused = true;
     const jsx = (type, props) => ({type, props});
-    const {default: Screen} = load("components/AdditionalGameInfo.tsx", {
-        "@/context/localMode": {useLocalMode: () => ({})}, "@/context/theme": {useTheme: () => ({themeColors: {}})},
+    const {default: Screen} = load(`components/${component}.tsx`, {
+        "@/components/CatalogGameCard": {CatalogGameCard: "card"}, "@/utils/library": {catalogIndex: () => new Map([["7", []]])},
+        "@/context/theme": {useTheme: () => ({themeColors: {}})},
         "@/components/GameMetadata": {}, "@/services/gamesApi": api, "@/services/igdbApi": {IgdbCredentialsMissing: class extends Error {}, ...igdb},
         "react/jsx-runtime": {jsx, jsxs: jsx}, "react-native": {StyleSheet: {create: x => x}, useWindowDimensions: () => ({width: 375, fontScale: 1})},
         "expo-router": {useIsFocused: () => focused, useRouter: () => ({})},
         "react-i18next": {useTranslation: () => ({t: key => key, i18n: {language: "en"}})},
         react: {
+            useMemo: fn => fn(),
             useState(value) {
                 const slot = index++;
                 slots[slot] ??= value;
@@ -145,6 +147,7 @@ function panel(api, igdb) {
         },
     });
     return async (props, focus = true, retry = false) => {
+        if (props.saved) props = {...props, id: savedCatalogId(props.saved, props.local, props.mirrored)};
         focused = focus;
         index = 0;
         const tree = Screen(props);
@@ -154,6 +157,10 @@ function panel(api, igdb) {
             Screen(props);
         }
         await new Promise(resolve => setImmediate(resolve));
+        index = 0;
+        const output = Screen(props);
+        if (!output?.props.onLayout) return JSON.stringify(output);
+        output.props.onLayout({nativeEvent: {layout: {width: 350}}});
         index = 0;
         return JSON.stringify(Screen(props));
     };
@@ -275,4 +282,71 @@ test("Partial results survive refocus, segment changes and a failed retry", asyn
 test("Local aliases keep the user's platform name and an empty configuration stays optional", () => {
     assert.deepEqual(platformOptions(["PS5", "PC"], ["PlayStation 5"]), {options: ["PS5", "Other"], initial: "PS5"});
     assert.deepEqual(platformOptions([], ["PC"]), {options: [], initial: undefined});
+});
+
+test("Similar games load on selection and reuse search cards in catalog order", async t => {
+    const api = hosted();
+    const urls = [];
+    t.mock.method(global, "fetch", async url => {
+        urls.push(url);
+        return Response.json({results: [game, {id: 7, name: "First", metacritic: 91}, {id: 7, name: "Duplicate"},
+            {id: 2, name: "Restricted", adult: true}, {id: 3, name: "Second"}]});
+    });
+    const render = panel(api, {}, "SimilarGames");
+    const props = {active: true, id: "42", local: false};
+    await render({...props, active: false});
+    await render(props, false);
+    assert.deepEqual(urls, []);
+    const tree = JSON.parse(await render(props));
+    const cards = tree.props.children.map(cell => cell.props.children);
+    assert.deepEqual(cards.map(card => [card.type, card.props.item.name, card.props.owned]),
+        [["card", "First", true], ["card", "Second", false]]);
+    assert.equal(cards[0].props.item.metacritic, 91);
+    await render({...props, active: false});
+    await render(props);
+    assert.deepEqual(urls, ["https://api.gamenote.eu/api/games/42/similar"]);
+});
+
+test("Similar games verify saved numeric IDs before requesting recommendations", async () => {
+    const api = {getGameProfile: async () => ({name: "Different"})};
+    const render = panel(api, {}, "SimilarGames");
+    assert.match(await render({saved: {db_id: "db", game_id: "42", title: "Game"}, active: true}), /catalog.noSimilar/);
+});
+
+test("Mirrored games recheck recommendations after title or release date edits only", async t => {
+    const saved = {db_id: "db", game_id: "42", title: "Game", releaseDate: "2020-01-02"};
+    const profile = t.mock.fn(async () => ({name: "Game", released: "2020-01-02"}));
+    const render = panel({}, {
+        getIgdbProfile: profile,
+        getIgdbSimilarGames: async () => ({results: [{id: "igdb-7", name: "Recommendation"}]}),
+    }, "SimilarGames");
+    const show = changes => render({active: true, local: true, mirrored: true, saved: {...saved, ...changes}});
+
+    assert.match(await show({}), /Recommendation/);
+    assert.match(await show({rating: 4}), /Recommendation/);
+    assert.equal(profile.mock.callCount(), 1);
+    assert.match(await show({title: "Different"}), /catalog.noSimilar/);
+    assert.match(await show({}), /Recommendation/);
+    assert.match(await show({releaseDate: "2021-01-02"}), /catalog.noSimilar/);
+});
+
+test("Local similar games use IGDB search mapping and filter restricted games", async t => {
+    const api = load("services/igdbApi.ts", {"expo-secure-store": {
+        getItemAsync: async () => JSON.stringify({clientId: "test", clientSecret: "test"}),
+    }});
+    const requests = [];
+    t.mock.method(global, "fetch", async (url, init) => {
+        requests.push(url);
+        if (url.includes("twitch.tv")) return Response.json({access_token: "test", expires_in: 3600});
+        assert.match(init.body, /similar_games.cover.image_id/);
+        assert.match(init.body, /where id = 42;/);
+        return Response.json([{id: 42, similar_games: [
+            {id: 5, name: "Other", cover: {image_id: "abc"}, rating: 81.9},
+            {id: 6, name: "Blocked", themes: [{name: "Erotic"}]},
+        ]}]);
+    });
+    const {results} = await api.getIgdbSimilarGames("igdb-42", new AbortController().signal);
+    assert.deepEqual(results.map(item => [item.id, item.igdb_rating]), [["igdb-5", 82]]);
+    assert.match(results[0].background_image, /cover_big\/abc.jpg/);
+    assert.deepEqual(requests, ["https://id.twitch.tv/oauth2/token", "https://api.igdb.com/v4/games"]);
 });

@@ -1,3 +1,4 @@
+import SimilarGames from "@/components/SimilarGames";
 import AdditionalGameInfo from "@/components/AdditionalGameInfo";
 import {catalogScoreColor, seriesDestination, catalogGame, catalogItem, parseParam, catalogGallery, seriesItems, type AdditionalInfo} from "@/utils/catalog";
 import GameShareButton from "@/components/GameShareButton";
@@ -239,9 +240,11 @@ export default function RAWGDetailsScreen() {
               ) : null}
 
               <View style={{padding: 16, gap: 12}}>
-                {showMedia && <GameDetailsSegmentedControl value={detailsSection} onChange={setDetailsSection}/>}
+                {showMedia && <GameDetailsSegmentedControl showSimilar value={detailsSection} onChange={setDetailsSection}/>}
                 {showMedia && <AdditionalGameInfo key={id} id={id} local={isLocal} initial={info}
                     active={detailsSection === "additional"}/>}
+                {showMedia && <SimilarGames key={"similar-" + id} id={id} local={isLocal}
+                    games={userGames} active={detailsSection === "similar"}/>}
                 {detailsSection === "details" && <View style={{gap: 12}}>
                 <GameMetadata platforms={game.supported}/>
                 <GameMetadata genre={game.genre}/>

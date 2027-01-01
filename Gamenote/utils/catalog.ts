@@ -33,6 +33,12 @@ export function allowedContent(game: any) {
     return !themes.some((theme: any) => /^erotic$/i.test(theme?.name ?? theme));
 }
 
+export function catalogGrid(contentWidth: number) {
+    const gap = 12;
+    const columns = Math.max(1, Math.min(4, Math.floor((contentWidth + gap) / (140 + gap))));
+    return {columns, gap, cardWidth: (contentWidth - (columns - 1) * gap) / columns};
+}
+
 export function catalogId(id: unknown, local = false) {
     if (typeof id !== "string" && typeof id !== "number") return false;
     return (local ? /^igdb-[1-9]\d{0,9}$/ : /^[1-9]\d{0,9}$/).test(String(id));

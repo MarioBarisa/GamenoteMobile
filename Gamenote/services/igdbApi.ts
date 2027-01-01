@@ -4,12 +4,14 @@ import * as SecureStore from "expo-secure-store";
 
 const CREDENTIALS_KEY = "gamenote.igdb.credentials";
 const keychain = {keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY};
-const GAMES_FIELDS = [
+const GAME_FIELDS = [
     "id", "name", "themes.name", "summary", "cover.image_id", "first_release_date", "aggregated_rating", "rating",
     "genres.name", "involved_companies.publisher", "involved_companies.company.name", "platforms.name",
     "websites.type.type", "websites.url", "age_ratings.organization.name", "age_ratings.rating_category.rating",
     "screenshots.id", "screenshots.image_id", "artworks.image_id",
-].join(",");
+];
+const GAMES_FIELDS = GAME_FIELDS.join(",");
+const SIMILAR_FIELDS = GAME_FIELDS.map(field => "similar_games." + field).join(",");
 const SERIES_FIELDS = ["id", "name", "cover.image_id", "first_release_date", "themes.name", "age_ratings.organization.name", "age_ratings.rating_category.rating"];
 const PLATFORMS: Record<string, string> = {"PC (Microsoft Windows)": "PC", "Xbox Series X|S": "Xbox Series X/S"};
 
@@ -32,6 +34,7 @@ type IgdbGame = {
     age_ratings?: {organization?: {name: string}; rating_category?: {rating: string}}[];
     screenshots?: Artwork[];
     artworks?: Artwork[];
+    similar_games?: IgdbGame[];
     franchises?: {games?: IgdbGame[]}[];
     collections?: {games?: IgdbGame[]}[];
 };
@@ -45,6 +48,7 @@ let revision = 0;
 const backoff = catalogBackoff();
 const searches = catalogRequests<{results: ReturnType<typeof toResult>[]}>();
 const games = catalogRequests<ReturnType<typeof toResult> | null>();
+const similarRequests = catalogRequests<{results: ReturnType<typeof toResult>[]}>();
 const seriesRequests = catalogRequests<Awaited<ReturnType<typeof readSeries>>>();
 const profiles = catalogRequests<AdditionalInfo>(120000);
 let recent: {expires: number; items: ReturnType<typeof toResult>[]} | undefined;
@@ -194,6 +198,10 @@ async function post(endpoint: "games" | "multiquery", body: string, signal?: Abo
 
 async function postGames(body: string, signal?: AbortSignal) {
     const data = await post("games", body, signal);
+    return validGames(data);
+}
+
+function validGames(data: any[]) {
     const games: IgdbGame[] = [];
     for (const game of data) {
         if (!allowedContent(game) || !Number.isSafeInteger(game.id) || game.id < 1) continue;
@@ -265,6 +273,18 @@ export async function getIgdbGame(id: string, signal?: AbortSignal) {
         const [game] = await postGames(`fields ${GAMES_FIELDS}; where id = ${igdbId}; limit 1;`, shared);
         return game && String(game.id) === igdbId && typeof game.name === "string" && game.name.trim() ? toResult(game) : null;
     }, Boolean);
+}
+
+export async function getIgdbSimilarGames(id: string, signal: AbortSignal) {
+    if (!catalogId(id, true)) throw new Error("catalogRestricted");
+    const numeric = id.slice(5);
+    return similarRequests(revision + ":" + id, signal, async shared => {
+        const [game] = await postGames(`fields id,themes.name,age_ratings.rating_category.rating,${SIMILAR_FIELDS}; where id = ${numeric}; limit 1;`, shared);
+        if (!game || String(game.id) !== numeric) throw new Error("catalogNotFound");
+        const rows = game.similar_games ?? [];
+        if (!Array.isArray(rows)) throw new Error("igdbSearch");
+        return {results: validGames(rows).filter(row => typeof row.name === "string" && row.name.trim()).map(toResult)};
+    });
 }
 
 export async function getIgdbSeries(id: string, signal?: AbortSignal) {

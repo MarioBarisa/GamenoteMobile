@@ -1,5 +1,6 @@
+import SimilarGames from "@/components/SimilarGames";
 import AdditionalGameInfo from "@/components/AdditionalGameInfo";
-import {catalogScoreColor, seriesDestination, catalogGallery} from "@/utils/catalog";
+import {savedCatalogId, catalogScoreColor, seriesDestination, catalogGallery} from "@/utils/catalog";
 import GameShareButton from "@/components/GameShareButton";
 import GameDetailsSegmentedControl, {type GameDetailsSection} from "@/components/GameDetailsSegmentedControl";
 import {useCopy} from "@/hooks/useCopy";
@@ -7,7 +8,7 @@ import {useLocalScreenshots, type GalleryItem} from "@/hooks/useLocalScreenshots
 import {screenContent} from "@/constants/layout";
 import {ScreenScrollView, ScreenViewport} from "@/components/ScreenViewport";
 import ScreenshotCarousel from "@/components/ScreenshotCarousel";
-import {useGamePresentation} from "@/context/localMode";
+import {useLocalMode, useGamePresentation} from "@/context/localMode";
 import {useLocalSearchParams, Stack, useRouter, useSegments} from "expo-router";
 import {useState} from "react";
 import GameSeries from "@/components/GameSeries";
@@ -49,6 +50,7 @@ export default function GameDetailsScreen() {
     const [detailsSection, setDetailsSection] = useState<GameDetailsSection>("details");
     const isLargeScreen = contentWidth >= 400;
     const {game: gameParam} = useLocalSearchParams<{ game: string }>()
+    const {document} = useLocalMode();
     const {games: userGames} = useUserGames();
     const {isLocal, canEditLibrary, imageUrl, platformStyle, trackers} = useGamePresentation();
     const {getGroupsForGame} = useGroups();
@@ -67,7 +69,10 @@ export default function GameDetailsScreen() {
         : !isLocal && parsed?.game_id ? userGames.find(entry => !entry.db_id && entry.game_id === parsed.game_id) : undefined;
     const {copy, copied} = useCopy();
     const {photos, failed} = useLocalScreenshots(isLocal ? game ?? undefined : undefined);
-    const identity = JSON.stringify([isLocal, game?.db_id, game?.game_id]);
+    const mirrored = isLocal && game?.db_id && !String(game.game_id).startsWith("igdb-") &&
+        Object.values(document?.mirrors ?? {}).some(mirror => Object.values(mirror.games).some(row => row.id === game.db_id));
+    const catalogId = game && savedCatalogId(game, isLocal, !!mirrored);
+    const identity = JSON.stringify([isLocal, game?.db_id, game?.game_id, catalogId]);
     const [previous, setPrevious] = useState(identity);
     if (previous !== identity) {
         setPrevious(identity);
@@ -307,8 +312,10 @@ export default function GameDetailsScreen() {
                     borderColor: theme === 'dark' ? '#2C2C2E' : '#E5E5EA',
                 }]}>
                     <View style={{padding: 16, gap: 12}}>
-                        <GameDetailsSegmentedControl value={detailsSection} onChange={setDetailsSection}/>
-                        <AdditionalGameInfo key={identity} saved={game} local={isLocal} active={detailsSection === "additional"}/>
+                        <GameDetailsSegmentedControl showSimilar={!!catalogId} value={detailsSection} onChange={setDetailsSection}/>
+                        <AdditionalGameInfo key={identity} id={catalogId} saved={game} local={isLocal} active={detailsSection === "additional"}/>
+                        {catalogId && <SimilarGames key={"similar-" + identity} id={catalogId} saved={game} local={isLocal}
+                            games={userGames} active={detailsSection === "similar"}/>}
                         {detailsSection === "details" && <View style={{gap: 12}}>
                             <GameMetadata genre={game.genre}/>
 

@@ -307,7 +307,7 @@ test("Every sort option has a distinct symbol matching its active menu icon", ()
     for (const selected of options) {
         const menu = SortMenu({selected, options, onSelect() {}}).props.children;
         const picker = menu.props.children;
-        const labels = picker.props.children;
+        const labels = picker.props.children.filter(Boolean);
         assert.equal(picker.props.selection, selected);
         assert.equal(new Set(labels.map(item => item.props.systemImage)).size, options.length);
         const active = labels.find(item => item.props.modifiers[0] === selected);
@@ -606,7 +606,7 @@ test("Game details segmented control uses the native segmented picker", () => {
         "react-i18next": {useTranslation: () => ({t: key => key})},
         "@/context/theme": {useTheme: () => ({theme: "dark"})},
     });
-    const tree = Control({value: "details", onChange: value => { changed = value; }});
+    const tree = Control({showSimilar: false, value: "details", onChange: value => { changed = value; }});
     assert.equal(tree.type, "host");
     assert.equal(tree.props.alignment, "center");
     assert.equal(tree.props.colorScheme, "dark");
@@ -616,7 +616,7 @@ test("Game details segmented control uses the native segmented picker", () => {
     assert.equal(picker.props.label, "gameDetails.detailsSection");
     assert.equal(picker.props.selection, "details");
     assert.deepEqual(picker.props.modifiers, [{kind: "pickerStyle", style: "segmented"}]);
-    const labels = picker.props.children;
+    const labels = picker.props.children.filter(Boolean);
     assert.equal(labels.length, 2);
     assert.equal(labels[0].props.children, "gameDetails.detailsSection");
     assert.equal(labels[1].props.children, "gameDetails.additionalInfoSection");
@@ -626,6 +626,11 @@ test("Game details segmented control uses the native segmented picker", () => {
     assert.equal(labels[1].props.modifiers[3].limit, 1);
     picker.props.onSelectionChange("additional");
     assert.equal(changed, "additional");
+    const three = Control({showSimilar: true, value: "details", onChange: picker.props.onSelectionChange}).props.children;
+    assert.equal(three.props.children[2].props.children, "catalog.similar");
+    assert.equal(three.props.children[2].props.modifiers[0].value, "similar");
+    three.props.onSelectionChange("similar");
+    assert.equal(changed, "similar");
 });
 
 test("Catalog games retain every unique publisher name", () => {
