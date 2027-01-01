@@ -147,7 +147,7 @@ function panel(api, igdb, component = "AdditionalGameInfo") {
         },
     });
     return async (props, focus = true, retry = false) => {
-        if (props.saved) props = {...props, id: savedCatalogId(props.saved, props.local)};
+        if (props.saved) props = {...props, id: savedCatalogId(props.saved, props.local, props.mirrored)};
         focused = focus;
         index = 0;
         const tree = Screen(props);
@@ -311,6 +311,23 @@ test("Similar games verify saved numeric IDs before requesting recommendations",
     const api = {getGameProfile: async () => ({name: "Different"})};
     const render = panel(api, {}, "SimilarGames");
     assert.match(await render({saved: {db_id: "db", game_id: "42", title: "Game"}, active: true}), /catalog.noSimilar/);
+});
+
+test("Mirrored games recheck recommendations after title or release date edits only", async t => {
+    const saved = {db_id: "db", game_id: "42", title: "Game", releaseDate: "2020-01-02"};
+    const profile = t.mock.fn(async () => ({name: "Game", released: "2020-01-02"}));
+    const render = panel({}, {
+        getIgdbProfile: profile,
+        getIgdbSimilarGames: async () => ({results: [{id: "igdb-7", name: "Recommendation"}]}),
+    }, "SimilarGames");
+    const show = changes => render({active: true, local: true, mirrored: true, saved: {...saved, ...changes}});
+
+    assert.match(await show({}), /Recommendation/);
+    assert.match(await show({rating: 4}), /Recommendation/);
+    assert.equal(profile.mock.callCount(), 1);
+    assert.match(await show({title: "Different"}), /catalog.noSimilar/);
+    assert.match(await show({}), /Recommendation/);
+    assert.match(await show({releaseDate: "2021-01-02"}), /catalog.noSimilar/);
 });
 
 test("Local similar games use IGDB search mapping and filter restricted games", async t => {

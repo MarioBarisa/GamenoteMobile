@@ -15,7 +15,7 @@ type Props = {active: boolean; id: string; local: boolean; saved?: Game; games: 
 type Result = {items: CatalogResult[]} | {error: string; setup: boolean};
 
 async function loadSimilar(id: string, local: boolean, saved: Game | undefined, signal: AbortSignal) {
-    if (saved && !String(saved.game_id).startsWith("igdb-")) {
+    if (saved) {
         const profile = await (local ? getIgdbProfile : getGameProfile)(id, signal);
         if (!matchesSavedGame(saved, profile)) return [];
     }
@@ -35,7 +35,10 @@ export default function SimilarGames({active, id, local, saved, games}: Props) {
     const {t} = useTranslation();
     const {themeColors: c} = useTheme();
     const [width, setWidth] = useState(0);
-    const [result, setResult] = useState<Result>();
+    const numericRecord = saved && !String(saved.game_id).startsWith("igdb-") ? saved : undefined;
+    const matchKey = JSON.stringify([id, numericRecord?.title, numericRecord?.releaseDate]);
+    const [cached, setResult] = useState<Result & {matchKey: string}>();
+    const result = cached?.matchKey === matchKey ? cached : undefined;
     const library = useMemo(() => active ? catalogIndex(games, local) : null, [active, games, local]);
     const settled = !!result && ("items" in result || !result.setup);
 
@@ -45,21 +48,21 @@ export default function SimilarGames({active, id, local, saved, games}: Props) {
         const {signal} = controller;
         const timer = setTimeout(() => {
             controller.abort();
-            setResult({error: "ui.network", setup: false});
+            setResult({matchKey, error: "ui.network", setup: false});
         }, 15000);
-        loadSimilar(id, local, saved, signal).then(items => {
-            if (!signal.aborted) setResult({items});
+        loadSimilar(id, local, numericRecord, signal).then(items => {
+            if (!signal.aborted) setResult({matchKey, items});
         }).catch(error => {
             if (signal.aborted) return;
             const setup = error instanceof IgdbCredentialsMissing || /igdbCredentials|igdbToken/.test(error?.message);
             const message = setup ? "ui.credentials" : /network|fetch|offline|timeout/i.test(error?.message) ? "ui.network" : "ui.service";
-            setResult({error: message, setup});
+            setResult({matchKey, error: message, setup});
         }).finally(() => clearTimeout(timer));
         return () => {
             clearTimeout(timer);
             controller.abort();
         };
-    }, [active, focused, id, local, saved, settled]);
+    }, [active, focused, id, local, matchKey, numericRecord, settled]);
 
     if (!active) return null;
     if (!result) return <ActivityIndicator accessibilityLabel={t("catalog.loading")} color={c.accent}/>;
